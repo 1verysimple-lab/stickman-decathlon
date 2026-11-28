@@ -1,0 +1,13 @@
+# ESP-Mosaico (ESP32-S31) — Kayak Race
+
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_320=y
+CONFIG_FREERTOS_HZ=1000
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+
+# The Type-C port is USB-OTG HS. The S31 has no ROM CDC console on it once the
+# app runs, so the usb_hs_console component brings up a TinyUSB CDC port before
+# app_main, with esptool-compatible auto-reset into download mode.
+CONFIG_TINYUSB_CDC_ENABLED=y
+CONFIG_USB_HS_CONSOLE_USB_CDC_AUTO_DOWNLOAD=y
+CONFIG_USB_HS_CONSOLE_USB_CDC_AUTO_INIT=y
