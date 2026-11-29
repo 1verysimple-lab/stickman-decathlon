@@ -1,6 +1,6 @@
 /*
  * ESP-Mosaico board bring-up: display power, revision detection, CO5300 QSPI
- * AMOLED, BMI270 IMU, vibration motor, buttons.
+ * AMOLED, BMI270 6-axis IMU (accel + gyro), vibration motor, split buttons.
  *
  * Pin map from Espressif's esp_boards/esp_mosaico board definition:
  *   v1.0: on-board I2C SDA=0  SCL=1,  LCD SCLK=44 RST=42
@@ -17,6 +17,7 @@
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_co5300.h"
+#include "esp_lcd_touch_cst9220.h"
 #include "esp_efuse.h"
 #include "esp_efuse_table.h"
 #include "esp_timer.h"
@@ -155,23 +156,33 @@ static esp_err_t imu_init(i2c_master_bus_handle_t bus)
 {
     ESP_RETURN_ON_ERROR(bmi270_sensor_create_from_master_bus_with_address(bus, IMU_ADDR, &s_imu, bmi270_config_file,
                         BMI2_GYRO_CROSS_SENS_ENABLE | BMI2_CRT_RTOSK_ENABLE), TAG, "BMI270 create failed");
-    struct bmi2_sens_config cfg = {.type = BMI2_ACCEL};
+    struct bmi2_sens_config cfg[2] = {
+        {.type = BMI2_ACCEL},
+        {.type = BMI2_GYRO},
+    };
     if (bmi2_set_adv_power_save(BMI2_DISABLE, s_imu) != BMI2_OK ||
-            bmi2_get_sensor_config(&cfg, 1, s_imu) != BMI2_OK) {
+            bmi2_get_sensor_config(cfg, 2, s_imu) != BMI2_OK) {
         return ESP_FAIL;
     }
-    cfg.cfg.acc.odr = BMI2_ACC_ODR_100HZ;
-    cfg.cfg.acc.range = BMI2_ACC_RANGE_2G;
-    cfg.cfg.acc.bwp = BMI2_ACC_NORMAL_AVG4;
-    cfg.cfg.acc.filter_perf = BMI2_PERF_OPT_MODE;
-    if (bmi2_set_sensor_config(&cfg, 1, s_imu) != BMI2_OK) {
+    cfg[0].cfg.acc.odr = BMI2_ACC_ODR_100HZ;
+    cfg[0].cfg.acc.range = BMI2_ACC_RANGE_2G;
+    cfg[0].cfg.acc.bwp = BMI2_ACC_NORMAL_AVG4;
+    cfg[0].cfg.acc.filter_perf = BMI2_PERF_OPT_MODE;
+
+    cfg[1].cfg.gyr.odr = BMI2_GYR_ODR_100HZ;
+    cfg[1].cfg.gyr.range = BMI2_GYR_RANGE_500;
+    cfg[1].cfg.gyr.bwp = BMI2_GYR_NORMAL_MODE;
+    cfg[1].cfg.gyr.noise_perf = BMI2_PERF_OPT_MODE;
+    cfg[1].cfg.gyr.filter_perf = BMI2_PERF_OPT_MODE;
+
+    if (bmi2_set_sensor_config(cfg, 2, s_imu) != BMI2_OK) {
         return ESP_FAIL;
     }
-    const uint8_t sens[] = {BMI2_ACCEL};
-    if (bmi2_sensor_enable(sens, 1, s_imu) != BMI2_OK) {
+    const uint8_t sens[] = {BMI2_ACCEL, BMI2_GYRO};
+    if (bmi2_sensor_enable(sens, 2, s_imu) != BMI2_OK) {
         return ESP_FAIL;
     }
-    ESP_LOGI(TAG, "BMI270 ready");
+    ESP_LOGI(TAG, "BMI270 ready (accel + gyro)");
     return ESP_OK;
 }
 
@@ -212,7 +223,7 @@ static esp_err_t lcd_init(int sclk, int rst)
 #define MOTOR_DUTY_MAX 1023          /* 10-bit */
 #define HAPTIC_TICK_MS 5
 
-typedef enum { ENV_FLAT, ENV_PULL } env_kind_t;
+typedef enum { ENV_FLAT, ENV_PULL, ENV_RUMBLE } env_kind_t;
 static struct {
     env_kind_t kind;
     int64_t t0_us;
@@ -258,6 +269,13 @@ static void haptic_tick(void *arg)
             l = k * (1.0f - 0.7f * p);                         /* water lets go */
             l *= 0.85f + 0.15f * sinf(2.0f * 3.14159f * 0.018f * t);  /* ~18 Hz drag grain */
         }
+    } else if (kind == ENV_RUMBLE) {
+        float p = t / dur;
+        float env = (p < 0.1f) ? (p / 0.1f) : (p > 0.75f ? (1.0f - p) / 0.25f : 1.0f);
+        /* Choppy dual-frequency wave texture for rapids / surge / bonk */
+        float tex = 0.65f + 0.25f * sinf(2.0f * 3.14159f * 0.025f * t)
+                    + 0.10f * sinf(2.0f * 3.14159f * 0.061f * t);
+        l = k * env * tex;
     }
     motor_level(l);
 }
@@ -267,6 +285,13 @@ static bool s_haptics_on = true;
 void board_haptics_enable(bool on)
 {
     s_haptics_on = on;
+    if (!on && s_motor_timer) {
+        portENTER_CRITICAL(&s_env_lock);
+        s_env.active = false;
+        portEXIT_CRITICAL(&s_env_lock);
+        motor_level(0);
+        esp_timer_stop(s_motor_timer);
+    }
 }
 
 bool board_haptics_enabled(void)
@@ -317,6 +342,47 @@ static void motor_init(void)
     esp_timer_create(&ta, &s_motor_timer);
 }
 
+/* ---------- CST9220 capacitive touch (on-board I2C, 0x5A) ---------- */
+
+static esp_lcd_touch_handle_t s_touch;
+
+static esp_err_t touch_init(i2c_master_bus_handle_t bus)
+{
+    esp_lcd_panel_io_handle_t io = NULL;
+    esp_lcd_panel_io_i2c_config_t io_cfg = ESP_LCD_TOUCH_IO_I2C_CST9220_CONFIG();
+    io_cfg.scl_speed_hz = 400000;
+    ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_i2c(bus, &io_cfg, &io), TAG, "touch IO failed");
+    const esp_lcd_touch_config_t tc = {
+        .x_max = LCD_W,
+        .y_max = LCD_H,
+        .rst_gpio_num = GPIO_NUM_NC,   /* reset line isn't on a GPIO we know of */
+        .int_gpio_num = GPIO_NUM_NC,   /* polled once per frame, no IRQ needed */
+    };
+    ESP_RETURN_ON_ERROR(esp_lcd_touch_new_i2c_cst9220(io, &tc, &s_touch), TAG, "CST9220 not found");
+    ESP_LOGI(TAG, "CST9220 touch ready");
+    return ESP_OK;
+}
+
+bool board_touch_ok(void)
+{
+    return s_touch != NULL;
+}
+
+bool board_touch_read(int *x, int *y)
+{
+    if (!s_touch || esp_lcd_touch_read_data(s_touch) != ESP_OK) {
+        return false;
+    }
+    esp_lcd_touch_point_data_t pt[1];
+    uint8_t n = 0;
+    if (esp_lcd_touch_get_data(s_touch, pt, &n, 1) != ESP_OK || n == 0) {
+        return false;
+    }
+    *x = pt[0].x;
+    *y = pt[0].y;
+    return true;
+}
+
 esp_err_t board_init(void)
 {
     vcc_on();
@@ -364,6 +430,10 @@ esp_err_t board_init(void)
 
     ESP_RETURN_ON_ERROR(s_rev == 10 ? lcd_init(44, 42) : lcd_init(42, 44), TAG, "display init failed");
 
+    if (bus && touch_init(bus) != ESP_OK) {
+        ESP_LOGE(TAG, "touch init failed — menus still work with the buttons");
+    }
+
     motor_init();
 
     const gpio_config_t btn = {
@@ -390,7 +460,7 @@ bool board_imu_ok(void)
     return s_imu != NULL;
 }
 
-bool board_imu_read(float *ax, float *ay, float *az)
+bool board_imu_read_all(float *ax, float *ay, float *az, float *gx, float *gy, float *gz)
 {
     if (!s_imu) {
         return false;
@@ -399,11 +469,20 @@ bool board_imu_read(float *ax, float *ay, float *az)
     if (bmi2_get_sensor_data(&d, s_imu) != BMI2_OK) {
         return false;
     }
-    const float scale = 2.0f / 32768.0f;
-    *ax = d.acc.x * scale;
-    *ay = d.acc.y * scale;
-    *az = d.acc.z * scale;
+    const float acc_scale = 2.0f / 32768.0f;
+    const float gyr_scale = 500.0f / 32768.0f;
+    if (ax) *ax = d.acc.x * acc_scale;
+    if (ay) *ay = d.acc.y * acc_scale;
+    if (az) *az = d.acc.z * acc_scale;
+    if (gx) *gx = d.gyr.x * gyr_scale;
+    if (gy) *gy = d.gyr.y * gyr_scale;
+    if (gz) *gz = d.gyr.z * gyr_scale;
     return true;
+}
+
+bool board_imu_read(float *ax, float *ay, float *az)
+{
+    return board_imu_read_all(ax, ay, az, NULL, NULL, NULL);
 }
 
 void board_vibrate(int ms)
@@ -416,9 +495,42 @@ void board_haptic_pull(int ms, float strength)
     haptic_start(ENV_PULL, ms, strength);
 }
 
+void board_haptic_rumble(int ms, float strength)
+{
+    haptic_start(ENV_RUMBLE, ms, strength);
+}
+
+bool board_btn_ai_down(void)
+{
+    return !gpio_get_level(PIN_BTN_AI);
+}
+
+bool board_btn_boot_down(void)
+{
+    return !gpio_get_level(PIN_BTN_BOOT);
+}
+
+bool board_btn_ai_pressed(void)
+{
+    static bool prev;
+    const bool down = board_btn_ai_down();
+    const bool edge = down && !prev;
+    prev = down;
+    return edge;
+}
+
+bool board_btn_boot_pressed(void)
+{
+    static bool prev;
+    const bool down = board_btn_boot_down();
+    const bool edge = down && !prev;
+    prev = down;
+    return edge;
+}
+
 bool board_button_down(void)
 {
-    return !gpio_get_level(PIN_BTN_AI) || !gpio_get_level(PIN_BTN_BOOT);
+    return board_btn_ai_down() || board_btn_boot_down();
 }
 
 bool board_button_pressed(void)

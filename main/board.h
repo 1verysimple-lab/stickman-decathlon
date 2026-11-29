@@ -21,6 +21,9 @@ bool board_imu_ok(void);
 /** Latest acceleration in g. Returns false if the IMU is unavailable. */
 bool board_imu_read(float *ax, float *ay, float *az);
 
+/** Latest acceleration (g) and gyroscope angular rate (deg/s). Any output pointer may be NULL. */
+bool board_imu_read_all(float *ax, float *ay, float *az, float *gx, float *gy, float *gz);
+
 /** Pulse the vibration motor at full strength for `ms` milliseconds (non-blocking). */
 void board_vibrate(int ms);
 
@@ -28,12 +31,25 @@ void board_vibrate(int ms);
  *  with a light water-drag texture. Long + strong for heavy pulls, short for quick ones. */
 void board_haptic_pull(int ms, float strength);
 
+/** Textured water/impact rumble haptic for rapids, hydro-surge, and obstacle hits. */
+void board_haptic_rumble(int ms, float strength);
+
 /** True once per press of either the AI button or the BOOT button. */
 bool board_button_pressed(void);
 
 /** True while either button is held down. */
 bool board_button_down(void);
 
-/** Turn all vibration on/off (e.g. to check whether a sound comes from the motor). */
+/** Individual button states and rising-edge presses. */
+bool board_btn_ai_down(void);
+bool board_btn_ai_pressed(void);
+bool board_btn_boot_down(void);
+bool board_btn_boot_pressed(void);
+
+/** Touch screen: true while a finger is down, with screen coordinates (0..479). */
+bool board_touch_read(int *x, int *y);
+bool board_touch_ok(void);
+
+/** Turn all vibration on/off. */
 void board_haptics_enable(bool on);
 bool board_haptics_enabled(void);

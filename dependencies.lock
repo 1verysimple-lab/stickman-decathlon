@@ -51,6 +51,34 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 2.2.0
+  espressif/esp_lcd_touch:
+    component_hash: 3f85a7d95af876f1a6ecca8eb90a81614890d0f03a038390804e5a77e2caf862
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=4.4.2'
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    version: 1.2.1
+  espressif/esp_lcd_touch_cst9220:
+    component_hash: 588f263e0aea244863610204a1561135d9750cf9bb2b148c86fa5de0769d9d59
+    dependencies:
+    - name: espressif/cmake_utilities
+      registry_url: https://components.espressif.com
+      require: private
+      version: 0.*
+    - name: espressif/esp_lcd_touch
+      registry_url: https://components.espressif.com
+      require: public
+      version: ^1.2.0
+    - name: idf
+      require: private
+      version: '>=5.3'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 0.1.2
   espressif/esp_tinyusb:
     component_hash: cfb066b239957ebfba5f7a7764e534b3000d3b400fd42d11bedb6ee5e6eaf3c9
     dependencies:
@@ -109,8 +137,9 @@ direct_dependencies:
 - espressif/bmi270_sensor
 - espressif/esp_codec_dev
 - espressif/esp_lcd_co5300
+- espressif/esp_lcd_touch_cst9220
 - espressif/esp_tinyusb
 - idf
-manifest_hash: 028c02ac223a842c789df8da026bf533ea18d1d3a8385db86e8529afe23a62c6
+manifest_hash: d225c340bf53274da6d360d7772067f3d7b3e74c248ce0bb129fb76c8322ef16
 target: esp32s31
 version: 3.0.0

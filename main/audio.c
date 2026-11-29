@@ -1,11 +1,7 @@
 /*
  * Sound for the kayak game: ES8311 codec over I2S, NS4150B speaker amp, and a
- * tiny software mixer so splashes can overlap each other and the horn.
- *
- * WAVs are embedded at build time (16 kHz mono 16-bit PCM). The splash file has
- * ~0.3 s of quiet lead-in before the hit and a long tail, so we play only the
- * 0.25 s .. 1.0 s slice with a fade-out: the splash lands right on the stroke and
- * doesn't smear across fast strokes. The source file stays untouched.
+ * multi-voice software mixer with variable-pitch playback, procedural synth
+ * chimes (combo notes, boost sweeps, impacts), and speed-reactive water rush.
  */
 
 #include <string.h>
@@ -34,6 +30,7 @@ static const char *TAG = "audio";
 #define SPEAKER_VOL   80    /* codec output volume, 0..100 */
 
 #define NVOICE        10    /* enough that splashes are never cut off mid-sound */
+#define NTONE         6     /* procedural chimes / sweeps */
 #define FADE_IN       48    /* 3 ms ramp on every voice start: no click */
 #define MIX_FRAMES    256
 
@@ -51,14 +48,28 @@ typedef struct {
 
 typedef struct {
     const clip_t *clip;
-    int pos;
+    float pos;
+    float rate;
     float gain;
 } voice_t;
 
+typedef struct {
+    bool active;
+    float phase;
+    float freq0;
+    float freq1;
+    float gain;
+    int pos;
+    int total;
+} tone_t;
+
 static clip_t s_clips[SND_COUNT_];
 static voice_t s_voice[NVOICE];
+static tone_t s_tone[NTONE];
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static esp_codec_dev_handle_t s_dev;
+static bool s_audio_on = true;
+static float s_water_target = 0.0f;
 
 /* Find the PCM payload of a RIFF/WAVE blob. Returns sample count, 0 on failure. */
 static int wav_pcm(const uint8_t *wav, const uint8_t *end, const int16_t **pcm)
@@ -106,30 +117,88 @@ static void load_clip(clip_t *c, const uint8_t *s, const uint8_t *e, float t0, f
     }
 }
 
-void audio_play(sound_t snd, float gain)
+void audio_enable(bool on)
 {
-    if (!s_dev || gain <= 0.01f) {
+    s_audio_on = on;
+}
+
+bool audio_enabled(void)
+{
+    return s_audio_on;
+}
+
+void audio_set_water_level(float level)
+{
+    if (level < 0.0f) level = 0.0f;
+    if (level > 1.0f) level = 1.0f;
+    s_water_target = level;
+}
+
+void audio_play_pitch(sound_t snd, float gain, float pitch)
+{
+    if (!s_dev || !s_audio_on || gain <= 0.01f) {
         return;
     }
     const clip_t *c = &s_clips[snd];
     if (!c->pcm || c->end <= c->start) {
         return;
     }
+    if (pitch < 0.5f) pitch = 0.5f;
+    if (pitch > 2.0f) pitch = 2.0f;
+
     portENTER_CRITICAL(&s_lock);
-    /* Free slot, else steal the voice closest to finishing. */
-    int best = 0, best_left = 1 << 30;
+    int best = 0;
+    float best_left = 1e9f;
     for (int i = 0; i < NVOICE; i++) {
         if (!s_voice[i].clip) {
             best = i;
             break;
         }
-        int left = s_voice[i].clip->end - s_voice[i].pos;
+        float left = ((float)s_voice[i].clip->end - s_voice[i].pos) / s_voice[i].rate;
         if (left < best_left) {
             best_left = left;
             best = i;
         }
     }
-    s_voice[best] = (voice_t) {.clip = c, .pos = c->start, .gain = gain};
+    s_voice[best] = (voice_t){.clip = c, .pos = (float)c->start, .rate = pitch, .gain = gain};
+    portEXIT_CRITICAL(&s_lock);
+}
+
+void audio_play(sound_t snd, float gain)
+{
+    audio_play_pitch(snd, gain, 1.0f);
+}
+
+void audio_tone(float freq_start, float freq_end, int ms, float gain)
+{
+    if (!s_dev || !s_audio_on || gain <= 0.01f || ms <= 0) {
+        return;
+    }
+    int total = (ms * SAMPLE_RATE) / 1000;
+    if (total < 32) total = 32;
+
+    portENTER_CRITICAL(&s_lock);
+    int best = 0, best_left = 1 << 30;
+    for (int i = 0; i < NTONE; i++) {
+        if (!s_tone[i].active) {
+            best = i;
+            break;
+        }
+        int left = s_tone[i].total - s_tone[i].pos;
+        if (left < best_left) {
+            best_left = left;
+            best = i;
+        }
+    }
+    s_tone[best] = (tone_t){
+        .active = true,
+        .phase = 0.0f,
+        .freq0 = freq_start,
+        .freq1 = freq_end,
+        .gain = gain,
+        .pos = 0,
+        .total = total,
+    };
     portEXIT_CRITICAL(&s_lock);
 }
 
@@ -138,8 +207,14 @@ static void mixer_task(void *arg)
     (void)arg;
     static int16_t out[MIX_FRAMES * 2];
     static float acc[MIX_FRAMES];
+    uint32_t rng = 0x12345678u;
+    float water_lp1 = 0.0f, water_lp2 = 0.0f;
+    float water_lvl = 0.0f;
+
     while (1) {
         memset(acc, 0, sizeof(acc));
+        const bool on = s_audio_on;
+
         portENTER_CRITICAL(&s_lock);
         for (int v = 0; v < NVOICE; v++) {
             voice_t *vc = &s_voice[v];
@@ -147,23 +222,71 @@ static void mixer_task(void *arg)
                 continue;
             }
             const clip_t *c = vc->clip;
-            for (int i = 0; i < MIX_FRAMES && vc->pos < c->end; i++, vc->pos++) {
+            const float end_f = (float)(c->end - 1);
+            for (int i = 0; i < MIX_FRAMES && vc->pos < end_f; i++, vc->pos += vc->rate) {
+                int idx = (int)vc->pos;
+                float frac = vc->pos - (float)idx;
+                float s0 = (float)c->pcm[idx];
+                float s1 = (float)c->pcm[idx + 1];
+                float sample = s0 + (s1 - s0) * frac;
+
                 float env = 1.0f;
-                const int age = vc->pos - c->start;
+                const float age = vc->pos - (float)c->start;
                 if (age < FADE_IN) {
-                    env = (float)age / FADE_IN;
+                    env = age / (float)FADE_IN;
                 }
-                if (vc->pos >= c->fade_start && c->end > c->fade_start) {
-                    env *= (float)(c->end - vc->pos) / (float)(c->end - c->fade_start);
+                if (idx >= c->fade_start && c->end > c->fade_start) {
+                    env *= ((float)c->end - vc->pos) / (float)(c->end - c->fade_start);
                 }
-                acc[i] += c->pcm[vc->pos] * vc->gain * env;
+                if (on) {
+                    acc[i] += sample * vc->gain * env;
+                }
             }
-            if (vc->pos >= c->end) {
+            if (vc->pos >= end_f) {
                 vc->clip = NULL;
             }
         }
+
+        for (int t = 0; t < NTONE; t++) {
+            tone_t *tn = &s_tone[t];
+            if (!tn->active) {
+                continue;
+            }
+            const float inv_tot = 1.0f / (float)tn->total;
+            for (int i = 0; i < MIX_FRAMES && tn->pos < tn->total; i++, tn->pos++) {
+                float p = (float)tn->pos * inv_tot;
+                float f = tn->freq0 + (tn->freq1 - tn->freq0) * p;
+                tn->phase += (2.0f * 3.14159265f * f) / (float)SAMPLE_RATE;
+                if (tn->phase > 6.2831853f) tn->phase -= 6.2831853f;
+                /* Smooth percussive bell-like envelope: fast attack, warm exponential decay. */
+                float env = (tn->pos < 96) ? ((float)tn->pos / 96.0f) : (1.0f - p) * (1.0f - 0.35f * p);
+                /* Fundamental + gentle 2nd harmonic for sparkle on the small speaker. */
+                float wave = 0.8f * sinf(tn->phase) + 0.2f * sinf(2.0f * tn->phase);
+                if (on) {
+                    acc[i] += wave * env * tn->gain * 11000.0f;
+                }
+            }
+            if (tn->pos >= tn->total) {
+                tn->active = false;
+            }
+        }
         portEXIT_CRITICAL(&s_lock);
+
+        /* Subtle speed-reactive water rush ambience (band-shaped noise). */
+        const float target = on ? s_water_target : 0.0f;
         for (int i = 0; i < MIX_FRAMES; i++) {
+            water_lvl += (target - water_lvl) * 0.0015f;
+            if (water_lvl > 0.004f) {
+                rng ^= rng << 13;
+                rng ^= rng >> 17;
+                rng ^= rng << 5;
+                float n = ((float)(int32_t)rng) * (1.0f / 2147483648.0f);
+                /* Low-pass + high-pass difference gives pleasant rushing water texture */
+                water_lp1 += (n - water_lp1) * (0.14f + 0.14f * water_lvl);
+                water_lp2 += (water_lp1 - water_lp2) * 0.025f;
+                acc[i] += (water_lp1 - water_lp2) * water_lvl * 2800.0f;
+            }
+
             float x = acc[i];
             /* soft knee above ~75% so stacked sounds squash instead of crackling */
             const float knee = 24000.0f;

@@ -1,7 +1,7 @@
 /*
- * Tiny strip renderer. The 480x480 frame is drawn in 48-row strips into two
+ * Fast strip renderer. The 480x480 frame is drawn in 48-row strips into two
  * internal DMA buffers: the CPU paints one while the other is on the wire.
- * Every primitive clips to the current strip.
+ * Rotated sprites use 16.16 fixed-point stepping (zero floats in inner loop).
  */
 
 #include <math.h>
@@ -48,6 +48,19 @@ int gfx_clip_y1(void)
     return s_y1;
 }
 
+/* Blend byte-swapped RGB565 `src` over `dst` with alpha a (0..255). */
+static inline uint16_t blend565(uint16_t dst, uint16_t src, uint32_t a)
+{
+    uint32_t d = (uint16_t)((dst >> 8) | (dst << 8));
+    uint32_t s = (uint16_t)((src >> 8) | (src << 8));
+    uint32_t ia = 256 - a;
+    uint32_t r = (((s >> 11) & 31) * a + ((d >> 11) & 31) * ia) >> 8;
+    uint32_t g = (((s >> 5) & 63) * a + ((d >> 5) & 63) * ia) >> 8;
+    uint32_t b = ((s & 31) * a + (d & 31) * ia) >> 8;
+    uint16_t v = (uint16_t)((r << 11) | (g << 5) | b);
+    return (uint16_t)((v >> 8) | (v << 8));
+}
+
 static inline void hline(int x0, int x1, int y, uint16_t c)
 {
     if (y < s_y0 || y >= s_y1) {
@@ -68,12 +81,48 @@ static inline void hline(int x0, int x1, int y, uint16_t c)
     }
 }
 
+static inline void hline_alpha(int x0, int x1, int y, uint16_t c, uint8_t alpha)
+{
+    if (alpha == 0 || y < s_y0 || y >= s_y1) {
+        return;
+    }
+    if (alpha == 255) {
+        hline(x0, x1, y, c);
+        return;
+    }
+    if (x0 < 0) {
+        x0 = 0;
+    }
+    if (x1 > LCD_W - 1) {
+        x1 = LCD_W - 1;
+    }
+    if (x0 > x1) {
+        return;
+    }
+    uint16_t *p = s_cur + (y - s_y0) * LCD_W + x0;
+    for (int n = x1 - x0 + 1; n > 0; n--, p++) {
+        *p = blend565(*p, c, alpha);
+    }
+}
+
 void gfx_fill_rect(int x, int y, int w, int h, uint16_t c)
 {
     int ya = y < s_y0 ? s_y0 : y;
     int yb = (y + h) > s_y1 ? s_y1 : (y + h);
     for (int yy = ya; yy < yb; yy++) {
         hline(x, x + w - 1, yy, c);
+    }
+}
+
+void gfx_fill_rect_alpha(int x, int y, int w, int h, uint16_t c, uint8_t alpha)
+{
+    if (alpha == 0) {
+        return;
+    }
+    int ya = y < s_y0 ? s_y0 : y;
+    int yb = (y + h) > s_y1 ? s_y1 : (y + h);
+    for (int yy = ya; yy < yb; yy++) {
+        hline_alpha(x, x + w - 1, yy, c, alpha);
     }
 }
 
@@ -104,6 +153,55 @@ void gfx_fill_ellipse(float cx, float cy, float rx, float ry, uint16_t c)
 void gfx_fill_circle(float cx, float cy, float r, uint16_t c)
 {
     gfx_fill_ellipse(cx, cy, r, r, c);
+}
+
+void gfx_fill_circle_alpha(float cx, float cy, float r, uint16_t c, uint8_t alpha)
+{
+    if (r <= 0 || alpha == 0) {
+        return;
+    }
+    int ya = (int)floorf(cy - r);
+    int yb = (int)ceilf(cy + r);
+    if (ya < s_y0) ya = s_y0;
+    if (yb > s_y1) yb = s_y1;
+    const float r2 = r * r;
+    for (int y = ya; y < yb; y++) {
+        float dy = y + 0.5f - cy;
+        float k = r2 - dy * dy;
+        if (k <= 0) continue;
+        float hw = sqrtf(k);
+        hline_alpha((int)lroundf(cx - hw), (int)lroundf(cx + hw) - 1, y, c, alpha);
+    }
+}
+
+void gfx_ring_alpha(float cx, float cy, float r, float thickness, uint16_t c, uint8_t alpha)
+{
+    if (r <= 0.5f || thickness <= 0.2f || alpha == 0) {
+        return;
+    }
+    float ro = r + thickness * 0.5f;
+    float ri = r - thickness * 0.5f;
+    if (ri < 0.0f) ri = 0.0f;
+    int ya = (int)floorf(cy - ro);
+    int yb = (int)ceilf(cy + ro);
+    if (ya < s_y0) ya = s_y0;
+    if (yb > s_y1) yb = s_y1;
+    const float ro2 = ro * ro, ri2 = ri * ri;
+    for (int y = ya; y < yb; y++) {
+        float dy = y + 0.5f - cy;
+        float dy2 = dy * dy;
+        float ko = ro2 - dy2;
+        if (ko <= 0.0f) continue;
+        float hwo = sqrtf(ko);
+        float ki = ri2 - dy2;
+        if (ki <= 0.0f) {
+            hline_alpha((int)lroundf(cx - hwo), (int)lroundf(cx + hwo) - 1, y, c, alpha);
+        } else {
+            float hwi = sqrtf(ki);
+            hline_alpha((int)lroundf(cx - hwo), (int)lroundf(cx - hwi), y, c, alpha);
+            hline_alpha((int)lroundf(cx + hwi), (int)lroundf(cx + hwo) - 1, y, c, alpha);
+        }
+    }
 }
 
 void gfx_fill_quad(const float xs[4], const float ys[4], uint16_t c)
@@ -154,85 +252,133 @@ void gfx_line(float x0, float y0, float x1, float y1, float w, uint16_t c)
 
 /* ---------- sprites ---------- */
 
-/* Blend byte-swapped RGB565 `src` over `dst` with alpha a (0..255). */
-static inline uint16_t blend565(uint16_t dst, uint16_t src, uint32_t a)
+void gfx_sprite_alpha(const sprite_t *s, float cx, float cy, uint8_t alpha)
 {
-    uint32_t d = (uint16_t)((dst >> 8) | (dst << 8));
-    uint32_t s = (uint16_t)((src >> 8) | (src << 8));
-    uint32_t ia = 255 - a;
-    uint32_t r = (((s >> 11) & 31) * a + ((d >> 11) & 31) * ia + 127) / 255;
-    uint32_t g = (((s >> 5) & 63) * a + ((d >> 5) & 63) * ia + 127) / 255;
-    uint32_t b = ((s & 31) * a + (d & 31) * ia + 127) / 255;
-    uint16_t v = (uint16_t)((r << 11) | (g << 5) | b);
-    return (uint16_t)((v >> 8) | (v << 8));
-}
-
-static inline void put_px(int x, int y, uint16_t c, uint8_t a)
-{
-    if (a == 0) {
+    if (alpha == 0) {
         return;
     }
-    uint16_t *p = s_cur + (y - s_y0) * LCD_W + x;
-    *p = (a == 255) ? c : blend565(*p, c, a);
-}
-
-void gfx_sprite(const sprite_t *s, float cx, float cy)
-{
     const int x0 = (int)lroundf(cx - s->w * 0.5f);
     const int y0 = (int)lroundf(cy - s->h * 0.5f);
     int ya = y0 < s_y0 ? s_y0 : y0;
     int yb = (y0 + s->h) > s_y1 ? s_y1 : (y0 + s->h);
     int xa = x0 < 0 ? 0 : x0;
     int xb = (x0 + s->w) > LCD_W ? LCD_W : (x0 + s->w);
+    if (ya >= yb || xa >= xb) {
+        return;
+    }
+    const int sw = s->w;
+    if (alpha == 255) {
+        for (int y = ya; y < yb; y++) {
+            const int row = (y - y0) * sw + (xa - x0);
+            const uint16_t *spx = s->px + row;
+            const uint8_t *sa = s->a + row;
+            uint16_t *dst = s_cur + (y - s_y0) * LCD_W + xa;
+            for (int n = xb - xa; n > 0; n--, spx++, sa++, dst++) {
+                uint8_t a = *sa;
+                if (a == 255) {
+                    *dst = *spx;
+                } else if (a) {
+                    *dst = blend565(*dst, *spx, a);
+                }
+            }
+        }
+    } else {
+        for (int y = ya; y < yb; y++) {
+            const int row = (y - y0) * sw + (xa - x0);
+            const uint16_t *spx = s->px + row;
+            const uint8_t *sa = s->a + row;
+            uint16_t *dst = s_cur + (y - s_y0) * LCD_W + xa;
+            for (int n = xb - xa; n > 0; n--, spx++, sa++, dst++) {
+                uint32_t a = ((uint32_t)(*sa) * alpha) >> 8;
+                if (a) {
+                    *dst = blend565(*dst, *spx, a);
+                }
+            }
+        }
+    }
+}
+
+void gfx_sprite(const sprite_t *s, float cx, float cy)
+{
+    gfx_sprite_alpha(s, cx, cy, 255);
+}
+
+void gfx_sprite_rot_alpha(const sprite_t *s, float cx, float cy, float angle, uint8_t alpha)
+{
+    if (alpha == 0) {
+        return;
+    }
+    if (fabsf(angle) < 0.004f) {
+        gfx_sprite_alpha(s, cx, cy, alpha);
+        return;
+    }
+    const float c = cosf(angle), sn = sinf(angle);
+    const float hw = s->w * 0.5f, hh = s->h * 0.5f;
+    const float ex = fabsf(c) * hw + fabsf(sn) * hh;
+    const float ey = fabsf(sn) * hw + fabsf(c) * hh;
+    int ya = (int)floorf(cy - ey), yb = (int)ceilf(cy + ey);
+    int xa = (int)floorf(cx - ex), xb = (int)ceilf(cx + ex);
+    if (ya < s_y0) ya = s_y0;
+    if (yb > s_y1) yb = s_y1;
+    if (xa < 0) xa = 0;
+    if (xb > LCD_W) xb = LCD_W;
+    if (ya >= yb || xa >= xb) {
+        return;
+    }
+
+    /* 16.16 fixed-point stepping along x: zero float math in inner loop. */
+    const int32_t du_dx = (int32_t)lroundf(c * 65536.0f);
+    const int32_t dv_dx = (int32_t)lroundf(-sn * 65536.0f);
+    const unsigned sw = (unsigned)s->w;
+    const unsigned sh = (unsigned)s->h;
+    const uint16_t *spx = s->px;
+    const uint8_t *sa = s->a;
+    const float dx0 = (float)xa + 0.5f - cx;
+
     for (int y = ya; y < yb; y++) {
-        const int row = (y - y0) * s->w;
-        for (int x = xa; x < xb; x++) {
-            const int i = row + (x - x0);
-            put_px(x, y, s->px[i], s->a[i]);
+        const float dy = (float)y + 0.5f - cy;
+        int32_t u = (int32_t)floorf((c * dx0 + sn * dy + hw) * 65536.0f);
+        int32_t v = (int32_t)floorf((-sn * dx0 + c * dy + hh) * 65536.0f);
+        uint16_t *dst = s_cur + (y - s_y0) * LCD_W + xa;
+
+        if (alpha == 255) {
+            for (int n = xb - xa; n > 0; n--, u += du_dx, v += dv_dx, dst++) {
+                unsigned ui = (unsigned)(u >> 16);
+                unsigned vi = (unsigned)(v >> 16);
+                if (ui < sw && vi < sh) {
+                    unsigned i = vi * sw + ui;
+                    uint8_t a = sa[i];
+                    if (a == 255) {
+                        *dst = spx[i];
+                    } else if (a) {
+                        *dst = blend565(*dst, spx[i], a);
+                    }
+                }
+            }
+        } else {
+            for (int n = xb - xa; n > 0; n--, u += du_dx, v += dv_dx, dst++) {
+                unsigned ui = (unsigned)(u >> 16);
+                unsigned vi = (unsigned)(v >> 16);
+                if (ui < sw && vi < sh) {
+                    unsigned i = vi * sw + ui;
+                    uint32_t a = ((uint32_t)sa[i] * alpha) >> 8;
+                    if (a) {
+                        *dst = blend565(*dst, spx[i], a);
+                    }
+                }
+            }
         }
     }
 }
 
 void gfx_sprite_rot(const sprite_t *s, float cx, float cy, float angle)
 {
-    const float c = cosf(angle), sn = sinf(angle);
-    const float hw = s->w * 0.5f, hh = s->h * 0.5f;
-    /* Screen-space bounding box of the rotated sprite. */
-    const float ex = fabsf(c) * hw + fabsf(sn) * hh;
-    const float ey = fabsf(sn) * hw + fabsf(c) * hh;
-    int ya = (int)floorf(cy - ey), yb = (int)ceilf(cy + ey);
-    int xa = (int)floorf(cx - ex), xb = (int)ceilf(cx + ex);
-    if (ya < s_y0) {
-        ya = s_y0;
-    }
-    if (yb > s_y1) {
-        yb = s_y1;
-    }
-    if (xa < 0) {
-        xa = 0;
-    }
-    if (xb > LCD_W) {
-        xb = LCD_W;
-    }
-    for (int y = ya; y < yb; y++) {
-        const float dy = y + 0.5f - cy;
-        for (int x = xa; x < xb; x++) {
-            const float dx = x + 0.5f - cx;
-            /* Inverse-rotate the screen pixel back into sprite space (nearest sample). */
-            const int u = (int)floorf(c * dx + sn * dy + hw);
-            const int v = (int)floorf(-sn * dx + c * dy + hh);
-            if (u < 0 || v < 0 || u >= s->w || v >= s->h) {
-                continue;
-            }
-            const int i = v * s->w + u;
-            put_px(x, y, s->px[i], s->a[i]);
-        }
-    }
+    gfx_sprite_rot_alpha(s, cx, cy, angle, 255);
 }
 
 /* ---------- 5x7 font ---------- */
 
-static const char s_font_chars[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ.:!-/<>+";
+static const char s_font_chars[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ.:!-/<>+%?'";
 static const uint8_t s_font[][7] = {
     {0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110}, /* 0 */
     {0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110}, /* 1 */
@@ -278,6 +424,9 @@ static const uint8_t s_font[][7] = {
     {0b00010, 0b00100, 0b01000, 0b10000, 0b01000, 0b00100, 0b00010}, /* < */
     {0b01000, 0b00100, 0b00010, 0b00001, 0b00010, 0b00100, 0b01000}, /* > */
     {0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000}, /* + */
+    {0b11001, 0b11010, 0b00010, 0b00100, 0b01000, 0b01011, 0b10011}, /* % */
+    {0b01110, 0b10001, 0b00010, 0b00100, 0b00100, 0b00000, 0b00100}, /* ? */
+    {0b00100, 0b00100, 0b01000, 0b00000, 0b00000, 0b00000, 0b00000}, /* ' */
 };
 
 static const uint8_t *glyph(char ch)
