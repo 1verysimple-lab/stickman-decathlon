@@ -91,20 +91,6 @@ void cue_tick(float dt);
 typedef struct { float acc; } cue_approach_t;
 void cue_approach(cue_approach_t *a, float remaining, float range, float dt);
 
-/* ---- rising bar (high jump): 3 tries per height, out after 3 misses ---- */
-typedef struct {
-    float bar;        /* current height */
-    float step, max;
-    float best;       /* highest cleared, < 0 = none yet */
-    int tries;        /* misses at the current height */
-    bool out;         /* finished (three misses, or cleared the top height) */
-} bar_t;
-
-void bar_init(bar_t *b, float start, float step, float max);
-/** Record a jump at the current height; advances or ends the competition. */
-void bar_result(bar_t *b, bool cleared);
-/** HUD: current bar height, tries (O = clear, X = miss) and best. */
-void bar_draw(const bar_t *b, const char *title);
 
 /* ---- three attempts, best counts ---- */
 #define ATTEMPTS 3

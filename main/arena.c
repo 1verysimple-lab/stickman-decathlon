@@ -271,49 +271,6 @@ void cue_approach(cue_approach_t *a, float remaining, float range, float dt)
     }
 }
 
-void bar_init(bar_t *b, float start, float step, float max)
-{
-    b->bar = start;
-    b->step = step;
-    b->max = max;
-    b->best = -1.0f;
-    b->tries = 0;
-    b->out = false;
-}
-
-void bar_result(bar_t *b, bool cleared)
-{
-    if (cleared) {
-        b->best = b->bar;
-        b->tries = 0;
-        b->bar += b->step;
-        if (b->bar > b->max + 0.001f) {
-            b->out = true;
-        }
-    } else if (++b->tries >= 3) {
-        b->out = true;
-    }
-}
-
-void bar_draw(const bar_t *b, const char *title)
-{
-    char buf[24];
-    gfx_text(16, 12, title, 3, C_WHITE);
-    snprintf(buf, sizeof(buf), "BAR %.2f M", b->bar);
-    gfx_text(LCD_W - 16 - gfx_text_width(buf, 2), 12, buf, 2, C_YELLOW);
-    char marks[8] = "";
-    for (int i = 0; i < b->tries; i++) {
-        marks[i] = 'X';
-    }
-    marks[b->tries] = 0;
-    snprintf(buf, sizeof(buf), "TRY %d/3 %s", b->tries < 3 ? b->tries + 1 : 3, marks);
-    gfx_text(LCD_W - 16 - gfx_text_width(buf, 2), 34, buf, 2, b->tries ? C_ORANGE : C_WHITE);
-    if (b->best >= 0.0f) {
-        snprintf(buf, sizeof(buf), "BEST %.2f", b->best);
-        gfx_text(LCD_W - 16 - gfx_text_width(buf, 2), 56, buf, 2, C_GOLD);
-    }
-}
-
 void attempts_add(attempts_t *a, float mark)
 {
     if (a->n < ATTEMPTS) {

@@ -1,4 +1,4 @@
-idf_component_register(SRCS "ev_diving.c" "replay.c" "ev_archery.c" "ev_discus.c" "ev_highjump.c" "ev_longjump.c" "ev_shotput.c" "ev_javelin.c" "arena.c" "app.c" "ev_dash.c" "scores.c" "events.c" "stickman.c" "motion.c" "main.c" "board.c" "gfx.c" "game.c" "audio.c" "storage.c" "net.c"
+idf_component_register(SRCS "ev_skate.c" "ev_diving.c" "replay.c" "ev_archery.c" "ev_discus.c" "ev_longjump.c" "ev_shotput.c" "ev_javelin.c" "arena.c" "app.c" "ev_dash.c" "scores.c" "events.c" "stickman.c" "motion.c" "main.c" "board.c" "gfx.c" "game.c" "audio.c" "storage.c" "net.c"
                        INCLUDE_DIRS "."
                        EMBED_FILES "../splash.wav" "../horn.wav" "../321row.wav")
 

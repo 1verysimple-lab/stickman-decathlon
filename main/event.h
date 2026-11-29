@@ -8,7 +8,7 @@
 #include <stdbool.h>
 
 typedef enum {
-    EV_100M, EV_LONGJUMP, EV_SHOTPUT, EV_HIGHJUMP, EV_400M,
+    EV_100M, EV_LONGJUMP, EV_SHOTPUT, EV_SKATE, EV_400M,
     EV_DIVING, EV_DISCUS, EV_JAVELIN, EV_ARCHERY, EV_KAYAK,
     EV_COUNT
 } event_id_t;
@@ -45,7 +45,7 @@ extern const event_def_t ev_dash100;
 extern const event_def_t ev_longjump;
 extern const event_def_t ev_shotput;
 extern const event_def_t ev_javelin;
-extern const event_def_t ev_highjump;
+extern const event_def_t ev_skate;
 extern const event_def_t ev_run400;
 extern const event_def_t ev_diving;
 extern const event_def_t ev_discus;
