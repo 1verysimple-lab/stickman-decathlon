@@ -1,9 +1,10 @@
 name = "stickman-decathlon-api"
 main = "src/worker.js"
 compatibility_date = "2025-11-01"
+workers_dev = true
 
 # Fill in database_id after `npx wrangler d1 create stickman-decathlon` (see README.md).
 [[d1_databases]]
 binding = "DB"
 database_name = "stickman-decathlon"
-database_id = "REPLACE_WITH_DATABASE_ID"
+database_id = "3d0cca1a-31d0-420d-bc40-31f7125364d5"

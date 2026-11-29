@@ -14,7 +14,7 @@ API = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8787"
 
 def req(method, path, body=None, headers=None):
     r = urllib.request.Request(API + path, data=body.encode() if body else None, method=method,
-                               headers={"Content-Type": "text/plain", **(headers or {})})
+                               headers={"Content-Type": "text/plain", "User-Agent": "StickmanDecathlon/1.0.0 (test)", **(headers or {})})
     try:
         with urllib.request.urlopen(r, timeout=10) as resp:
             return resp.status, resp.read().decode()

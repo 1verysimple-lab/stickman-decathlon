@@ -464,6 +464,7 @@ static bool do_sync(void)
         .event_handler = on_http,
         .buffer_size = 2048,
         .buffer_size_tx = 1024,
+        .user_agent = "StickmanDecathlon (ESP32-S31)",   /* a named client gets past bot filters */
     };
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     if (!c) {
