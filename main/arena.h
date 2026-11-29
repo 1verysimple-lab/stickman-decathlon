@@ -35,6 +35,9 @@ static inline float arena_clampf(float v, float lo, float hi)
 {
     return v < lo ? lo : (v > hi ? hi : v);
 }
+/** Rival finish times for a timed event. With no record yet they are `def`;
+ *  once you have a PB they chase it: 3% faster, 1% slower and 7% slower. */
+void arena_rival_times(int ev, const float def[3], float out[3]);
 /** True if rows [y0, y1) overlap the strip being drawn. */
 bool arena_rows(int y0, int y1);
 

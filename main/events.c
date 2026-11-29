@@ -5,7 +5,7 @@
 
 const event_def_t *const g_events[EV_COUNT] = {
     [EV_100M]     = &ev_dash100,
-    [EV_LONGJUMP] = &ev_longjump,
+    [EV_CYCLE]    = &ev_cycle,
     [EV_SHOTPUT]  = &ev_shotput,
     [EV_SKATE]    = &ev_skate,
     [EV_SWIM]     = &ev_swim,

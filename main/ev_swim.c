@@ -60,11 +60,13 @@ static void start(void)
 {
     memset(&W, 0, sizeof(W));
     W.fin = -1.0f;
-    const float T[NRIVAL] = {22.0f, 26.0f, 31.0f};
+    static const float T0[NRIVAL] = {19.0f, 22.0f, 26.0f};
+    float T[NRIVAL];
+    arena_rival_times(EV_SWIM, T0, T);
     const uint16_t c[NRIVAL] = {RGB(229, 57, 53), RGB(70, 200, 110), RGB(200, 90, 240)};
     const float lane[NRIVAL] = {-32.0f, 0.0f, 32.0f};
     for (int i = 0; i < NRIVAL; i++) {
-        W.rv[i].T = T[i] * (1.0f + (arena_frand() - 0.5f) * 0.06f);
+        W.rv[i].T = T[i] * (1.0f + (arena_frand() - 0.5f) * 0.03f);
         W.rv[i].fin = -1.0f;
         W.rv[i].col = c[i];
         W.rv[i].lane = lane[i];

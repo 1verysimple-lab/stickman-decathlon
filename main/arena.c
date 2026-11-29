@@ -6,6 +6,16 @@
 #include "audio.h"
 #include "motion.h"
 #include "arena.h"
+#include "scores.h"
+
+void arena_rival_times(int ev, const float def[3], float out[3])
+{
+    static const float k[3] = {0.97f, 1.01f, 1.07f};
+    const score_table_t *t = scores_get(ev);
+    for (int i = 0; i < 3; i++) {
+        out[i] = (t && t->n > 0 && t->e[0].perf > 0.0f) ? t->e[0].perf * k[i] : def[i];
+    }
+}
 
 uint32_t arena_hash(int k)
 {
@@ -209,8 +219,8 @@ void ringball_update(ringball_t *b, float dt)
             board_haptic_pattern(p, 1, 0.7f);
             audio_tone(240.0f, 160.0f, 50, 0.3f);
         }
-        b->vx = tx * 0.6f - vn * 0.3f * nx;
-        b->vy = ty * 0.6f - vn * 0.3f * ny;
+        b->vx = tx * 0.5f - vn * 0.3f * nx;
+        b->vy = ty * 0.5f - vn * 0.3f * ny;
     }
 
     /* progress around the centre (0 = top, clockwise positive) */

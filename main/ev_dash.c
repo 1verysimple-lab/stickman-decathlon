@@ -121,10 +121,12 @@ static void setup_rivals(void)
 {
     const uint16_t cols[NRIVAL] = {RGB(229, 57, 53), RGB(60, 140, 255), RGB(70, 200, 110)};
     const int lanes[NRIVAL] = {0, 1, 3};
+    float rt[NRIVAL];
+    arena_rival_times(EV_100M, D.c->rival_t, rt);
     for (int i = 0; i < NRIVAL; i++) {
         runner_t *r = &D.rv[i];
         memset(r, 0, sizeof(*r));
-        const float T = D.c->rival_t[i] * (1.0f + (frand() - 0.5f) * 0.05f);
+        const float T = rt[i] * (1.0f + (frand() - 0.5f) * 0.03f);
         r->react = 0.14f + frand() * 0.08f;
         r->tau = 1.1f;
         const float tt = T - r->react;
