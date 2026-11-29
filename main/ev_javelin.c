@@ -52,6 +52,8 @@ static struct {
     float pitch_ref;        /* aim = forward/back tilt from the ready hold */
     const char *msg;
     uint16_t msg_col;
+    stick_ribbon_t rib;           /* headband ribbon */
+    float fdt;                    /* last frame time (ribbon physics runs on the first strip) */
 } J;
 
 #define AIM_LO 30.0f
@@ -130,6 +132,7 @@ static void release(void)
 static bool update(float dt, const ev_input_t *in)
 {
     J.t += dt;
+    J.fdt = dt;
     float dyn, up;
     motion_take_peaks(&dyn, &up);
     /* Aim with the forward/back tilt so it doesn't fight the left/right running. */
@@ -336,7 +339,11 @@ static void draw_athlete(void)
         }
     }
     stick_shadow(x, GROUND_Y, 0.9f);
-    stick_draw(x, GROUND_Y, 0.9f, &p, C_YELLOW, C_WHITE);
+    if (gfx_clip_y0() == 0) {
+        stick_ribbon_follow(&J.rib, x, GROUND_Y, 0.9f, &p, -J.v * PPM, 0.0f, J.fdt);
+    }
+    stick_style(stick_player_band(), &J.rib);
+    stick_draw(x, GROUND_Y, 0.9f, &p, stick_player_body(), C_WHITE);
     if (holding) {
         float hx, hy;
         stick_hand(x, GROUND_Y, 0.9f, &p, 1, &hx, &hy);

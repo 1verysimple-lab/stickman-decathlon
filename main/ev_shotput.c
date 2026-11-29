@@ -270,7 +270,8 @@ static void render(void)
         holding = true;
     }
     stick_shadow(ax, GROUND_Y, 1.0f);
-    stick_draw(ax, GROUND_Y, 1.0f, &p, C_YELLOW, C_WHITE);
+    stick_style(stick_player_band(), NULL);
+    stick_draw(ax, GROUND_Y, 1.0f, &p, stick_player_body(), C_WHITE);
 
     const uint16_t shot = RGB(70, 70, 80);
     if (holding) {

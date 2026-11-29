@@ -57,6 +57,8 @@ static struct {
     const char *msg;
     uint16_t msg_col;
     float msg_t;
+    stick_ribbon_t rib;           /* headband ribbon */
+    float fdt;                    /* last frame time (ribbon physics runs on the first strip) */
 } Q;
 
 static inline float sx_of(float d)
@@ -119,6 +121,7 @@ static void release(void)
 static bool update(float dt, const ev_input_t *in)
 {
     Q.t += dt;
+    Q.fdt = dt;
     if (Q.msg_t > 0.0f && Q.msg_t < 90.0f) {
         Q.msg_t -= dt;
     }
@@ -339,7 +342,12 @@ static void render(void)
         gfx_fill_ellipse(ox, oy, 8, 3, disc);
     }
     stick_shadow(ax, GROUND_Y, 1.0f);
-    stick_draw(ax, GROUND_Y + bob, 1.0f, &p, C_YELLOW, C_WHITE);
+    if (gfx_clip_y0() == 0) {
+        const float air = spinning ? -c * Q.spin * 320.0f : 0.0f;   /* flung out against the turn */
+        stick_ribbon_follow(&Q.rib, ax, GROUND_Y + bob, 1.0f, &p, air, -fabsf(sn) * Q.spin * 60.0f, Q.fdt);
+    }
+    stick_style(stick_player_band(), &Q.rib);
+    stick_draw(ax, GROUND_Y + bob, 1.0f, &p, stick_player_body(), C_WHITE);
     if (spinning && !behind) {
         gfx_line(hx, hy, ox, oy, 2.0f, RGB(255, 230, 200));
         gfx_fill_ellipse(ox, oy, 8, 3, disc);

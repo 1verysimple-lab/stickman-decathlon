@@ -94,6 +94,10 @@ static struct {
     const char *msg;
     float msg_t;
     uint16_t msg_col;
+    stick_ribbon_t rib;           /* headband ribbon */
+    struct { float d, y, vx, vy, life; } dust[24];   /* footfall puffs (world d) */
+    int dust_i;
+    float fdt;                    /* last frame time (ribbon physics runs on the first strip) */
 } D;
 
 static inline float sx_of(float d)
@@ -149,7 +153,7 @@ static void to_marks(void)
     memset(&D.me, 0, sizeof(D.me));
     D.me.fin = -1.0f;
     D.me.lane = ME_LANE;
-    D.me.col = C_YELLOW;
+    D.me.col = stick_player_body();
     D.me.hop_t = -1.0f;
     D.cam = 0.0f;
     D.stamina = 1.0f;
@@ -178,7 +182,20 @@ static void start_100(void) { start_with(&CFG_100); }
 static void advance_anim(runner_t *r, float dt)
 {
     const float cycle = 1.6f + 0.26f * r->v;
+    const float before = r->phase;
     r->phase += 6.2832f * (r->v / cycle) * dt;
+    /* a foot hits the track twice per cycle: kick up a little dust (you only) */
+    if (r == &D.me && r->v > 2.0f && floorf(r->phase / 3.14159f) != floorf(before / 3.14159f)) {
+        for (int k = 0; k < 3; k++) {
+            typeof(D.dust[0]) *p = &D.dust[D.dust_i];
+            D.dust_i = (D.dust_i + 1) % 24;
+            p->d = r->d - 0.3f - arena_frand() * 0.3f;
+            p->y = 0.0f;
+            p->vx = -(8.0f + arena_frand() * 22.0f);
+            p->vy = 20.0f + arena_frand() * 35.0f;
+            p->life = 0.35f + arena_frand() * 0.2f;
+        }
+    }
     if (r->hop_t >= 0.0f) {
         r->hop_t += dt;
         if (r->hop_t > 0.45f) {
@@ -229,6 +246,18 @@ static void hurdle_logic(float up)
 static bool update(float dt, const ev_input_t *in)
 {
     D.t += dt;
+    D.fdt = dt;
+    for (int i = 0; i < 24; i++) {
+        if (D.dust[i].life > 0.0f) {
+            D.dust[i].life -= dt;
+            D.dust[i].d += D.dust[i].vx * dt / D.c->ppm;
+            D.dust[i].y += D.dust[i].vy * dt;
+            D.dust[i].vy -= 140.0f * dt;
+            if (D.dust[i].y < 0.0f) {
+                D.dust[i].y = 0.0f;
+            }
+        }
+    }
     if (D.msg_t > 0.0f) {
         D.msg_t -= dt;
     }
@@ -486,7 +515,29 @@ static void draw_runner(const runner_t *r, bool me)
         p.knee[0] = 1.6f;
         p.lean = 0.45f;
     }
+    /* finish lunge: chest dips at the tape, arms thrown back */
+    const float to_line = D.c->dist - r->d;
+    if (D.ph >= PH_RUN && r->hop_t < 0.0f && to_line < 1.6f && to_line > -1.2f && r->v > 3.0f) {
+        const float k = to_line > 0.0f ? 1.0f - to_line / 1.6f : 1.0f + to_line / 1.2f;
+        p.lean += 0.75f * k;
+        p.sh[0] -= 1.4f * k;
+        p.sh[1] -= 1.4f * k;
+        p.head += 0.3f * k;
+    }
     stick_shadow(x, y, s);
+    if (me) {
+        if (gfx_clip_y0() == 0) {
+            stick_ribbon_follow(&D.rib, x, y - lift, s, &p, -r->v * D.c->ppm, 0.0f, D.fdt);
+        }
+        stick_style(stick_player_band(), &D.rib);
+        /* dust puffs behind the feet */
+        for (int i = 0; i < 24; i++) {
+            if (D.dust[i].life > 0.0f) {
+                gfx_fill_circle_alpha(sx_of(D.dust[i].d), y - D.dust[i].y, 2.0f + (0.55f - D.dust[i].life) * 9.0f * s,
+                                      RGB(230, 190, 150), (uint8_t)(D.dust[i].life * 330.0f));
+            }
+        }
+    }
     stick_draw(x, y - lift, s, &p, r->col, me ? C_WHITE : r->col);
     if (me && D.ph != PH_RUN) {
         gfx_text_c((int)x, (int)(y - 118 * s), "YOU", 2, C_YELLOW);

@@ -42,6 +42,8 @@ static struct {
     ringball_t rb;                /* the wind-up: ball around the ring track */
     const char *msg;
     uint16_t msg_col;
+    stick_ribbon_t rib;           /* headband ribbon */
+    float fdt;                    /* last frame time (ribbon physics runs on the first strip) */
 } Q;
 
 static inline float sx_of(float d)
@@ -104,6 +106,7 @@ static void release(void)
 static bool update(float dt, const ev_input_t *in)
 {
     Q.t += dt;
+    Q.fdt = dt;
 
     switch (Q.ph) {
     case PH_READY:
@@ -261,7 +264,12 @@ static void render(void)
     }
     const float ax = sx_of(0.0f);
     stick_shadow(ax, GROUND_Y, 1.0f);
-    stick_draw(ax, GROUND_Y, 1.0f, &p, C_YELLOW, C_WHITE);
+    if (gfx_clip_y0() == 0) {
+        const float k = Q.ph == PH_SPIN ? arena_clampf(fabsf(Q.rate) / 320.0f, 0.0f, 1.0f) : 0.0f;
+        stick_ribbon_follow(&Q.rib, ax, GROUND_Y, 1.0f, &p, -cosf(Q.heading * 0.0174533f) * k * 320.0f, 0.0f, Q.fdt);
+    }
+    stick_style(stick_player_band(), &Q.rib);
+    stick_draw(ax, GROUND_Y, 1.0f, &p, stick_player_body(), C_WHITE);
 
     /* the hammer: a heavy ball on a wire */
     const uint16_t ball = RGB(60, 62, 70), wire = RGB(200, 200, 210);

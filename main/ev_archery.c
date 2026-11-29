@@ -264,34 +264,76 @@ static void draw_archer(void)
     const float x = 70.0f, y = 470.0f, s = 0.7f;
     stick_pose_t p;
     stick_pose_stand(&p);
-    p.sh[0] = 1.75f;       /* bow arm out towards the target */
-    p.elb[0] = 0.0f;
-    p.sh[1] = 1.55f;       /* drawing hand back at the chin */
-    p.elb[1] = 2.2f;
-    p.lean = -0.05f;
+    /* how far the string is drawn: pulled back while the bow comes up */
+    float draw = 1.0f;
+    if (A.ph == PH_READY) {
+        draw = arena_clampf((A.t - 0.3f) / 0.8f, 0.0f, 1.0f);
+    } else if (A.ph == PH_FLIGHT || A.ph == PH_HIT) {
+        draw = 0.0f;
+    }
+    const float rel_t = (A.ph == PH_FLIGHT) ? A.t : (A.ph == PH_HIT ? 1.0f : 9.0f);
+    const float recoil = (A.ph == PH_FLIGHT || A.ph == PH_HIT) ? expf(-rel_t * 7.0f) : 0.0f;
+    p.sh[0] = 1.75f + 0.18f * recoil;        /* bow arm out, kicks up on release */
+    p.elb[0] = 0.08f;
+    p.sh[1] = 1.55f + 0.1f * draw;           /* drawing hand comes back to the chin */
+    p.elb[1] = 0.6f + 1.6f * draw;
+    p.lean = -0.05f - 0.12f * recoil;        /* shoulders rock back */
+    p.head = 0.1f;
     if (A.ph == PH_FLIGHT || A.ph == PH_HIT) {
-        p.elb[1] = 1.0f;   /* string released */
+        p.sh[1] = 1.85f - 0.3f * recoil;     /* release hand flies back past the ear */
+        p.elb[1] = 2.6f;
     }
     if (A.ph == PH_DONE) {
         stick_pose_victory(&p, A.t);
     }
-    stick_draw(x, y, s, &p, C_YELLOW, C_WHITE);
+    stick_style(stick_player_band(), NULL);
+    stick_draw(x, y, s, &p, stick_player_body(), C_WHITE);
     if (A.ph == PH_DONE) {
         return;
     }
     float bx, by, hx, hy;
     stick_hand(x, y, s, &p, 0, &bx, &by);
     stick_hand(x, y, s, &p, 1, &hx, &hy);
-    /* bow: a bent stave through the bow hand, string to the drawing hand */
-    const float top_x = bx - 4, top_y = by - 30, bot_x = bx - 4, bot_y = by + 30;
-    gfx_line(top_x, top_y, bx + 6, by, 3.0f, RGB(140, 90, 40));
-    gfx_line(bx + 6, by, bot_x, bot_y, 3.0f, RGB(140, 90, 40));
-    const bool drawn = A.ph == PH_AIM || A.ph == PH_READY;
-    const float sx = drawn ? hx : bx - 6;
-    gfx_line(top_x, top_y, sx, drawn ? hy : by, 1.0f, C_WHITE);
-    gfx_line(bot_x, bot_y, sx, drawn ? hy : by, 1.0f, C_WHITE);
-    if (drawn) {
-        gfx_line(hx, hy, bx + 14, by - 2, 2.0f, RGB(60, 40, 20));   /* nocked arrow */
+    /* bow: the stave flexes into a deeper curve the further it's drawn; the
+     * limb tips pull in towards the archer */
+    const float bend = 5.0f + 9.0f * draw;
+    const float half = 31.0f - 4.0f * draw;
+    float px = 0.0f, py = 0.0f;
+    float tips[2][2] = {{0}};
+    for (int i = 0; i <= 8; i++) {
+        const float v = -1.0f + 2.0f * i / 8.0f;               /* -1 top .. 1 bottom */
+        const float qx = bx + 6.0f - bend * v * v, qy = by + v * half;
+        if (i > 0) {
+            gfx_line(px, py, qx, qy, i == 4 || i == 5 ? 4.0f : 3.0f, RGB(140, 90, 40));
+        }
+        px = qx;
+        py = qy;
+        if (i == 0) {
+            tips[0][0] = qx, tips[0][1] = qy;
+        } else if (i == 8) {
+            tips[1][0] = qx, tips[1][1] = qy;
+        }
+    }
+    gfx_fill_rect((int)bx + 2, (int)by - 4, 7, 8, RGB(80, 50, 25));   /* grip */
+    if (draw > 0.02f) {
+        /* string in a V to the drawing hand, arrow nocked */
+        const float nx = tips[0][0] + (hx - tips[0][0]) * draw, ny = by + (hy - by) * draw;
+        gfx_line(tips[0][0], tips[0][1], nx, ny, 1.2f, C_WHITE);
+        gfx_line(tips[1][0], tips[1][1], nx, ny, 1.2f, C_WHITE);
+        gfx_line(nx, ny, bx + 16, by - 1, 2.0f, RGB(60, 40, 20));
+        gfx_line(nx, ny, nx - 6, ny - 3, 2.0f, RGB(230, 60, 60));     /* fletching */
+    } else {
+        /* released: the string twangs back and forth, dying away */
+        const float wob = sinf(rel_t * 95.0f) * 7.0f * recoil;
+        const float mx = tips[0][0] + wob, my = by;
+        gfx_line(tips[0][0], tips[0][1], mx, my, 1.2f, C_WHITE);
+        gfx_line(tips[1][0], tips[1][1], mx, my, 1.2f, C_WHITE);
+        if (A.ph == PH_FLIGHT && A.t < 0.12f) {
+            /* smear streaks where the arrow just left */
+            for (int k = 1; k <= 3; k++) {
+                gfx_fill_rect_alpha((int)bx + 10 + k * 14, (int)by - 2 - k * 3, 16, 2, C_WHITE, (uint8_t)(170 - k * 45));
+            }
+        }
     }
 }
 

@@ -86,6 +86,11 @@ static struct {
     const char *msg;
     float msg_t;
     uint16_t msg_col;
+    stick_ribbon_t rib;           /* headband ribbon */
+    float launch;                 /* >0: crouching to jump (s) */
+    float ghost_rot[2];           /* previous frames, for the smear */
+    stick_pose_t ghost_p[2];
+    float fdt;                    /* last frame time (ribbon physics runs on the first strip) */
 } V;
 
 static void circle_pos(int i, float *x, float *y)
@@ -143,9 +148,21 @@ static float diver_pose(stick_pose_t *p)
     p->sh[0] = p->sh[1] = 3.0f;
     p->elb[0] = p->elb[1] = 0.0f;
     if (V.ph == PH_READY) {
-        p->sh[0] = p->sh[1] = 0.1f;
+        /* on the edge: a slow breath with the arms, then the wind-up after the tap */
+        p->sh[0] = p->sh[1] = 0.1f + 0.15f * sinf(V.t * 2.5f);
+        p->head = 0.35f;   /* looking down at the water */
+        if (V.launch > 0.0f) {
+            const float k = arena_clampf(V.launch / 0.35f, 0.0f, 1.0f);
+            const float e = k * k * (3.0f - 2.0f * k);
+            p->hip[0] = p->hip[1] = 1.1f * e;
+            p->knee[0] = p->knee[1] = 1.9f * e;
+            p->lean = 0.55f * e;
+            p->sh[0] = p->sh[1] = 0.1f - 1.3f * e;   /* arms swung back */
+            p->hip_dy = 18.0f * e;
+        }
         return 0.0f;
     }
+    p->head = 0.25f;   /* eyes on the water */
     if (V.cur >= 0 && V.prog > 0.0f) {
         const float k = V.prog;
         switch (V.cur) {
@@ -176,6 +193,17 @@ static float diver_pose(stick_pose_t *p)
             break;
         }
         rot += TRICKS[V.cur].rot * k;
+    } else if (u > 0.86f) {
+        /* last moment: snap into a straight "pencil" for the entry, hands
+         * locked overhead, head tucked between the arms */
+        const float k = arena_clampf((u - 0.86f) / 0.08f, 0.0f, 1.0f);
+        p->sh[0] = p->sh[1] = 3.0f + 0.1f * k;
+        p->hip[0] = p->hip[1] = 0.0f;
+        p->knee[0] = p->knee[1] = 0.0f;
+        p->lean = 0.0f;
+        p->head = 0.25f + 0.25f * k;
+        const float target = -3.14159f + 6.28318f * roundf((rot + 3.14159f) / 6.28318f);
+        rot += (target - rot) * k;   /* straight head-first */
     }
     return rot;
 }
@@ -185,8 +213,9 @@ static void splash(float strength)
     for (int i = 0; i < NSPLASH; i++) {
         V.spl[i].x = V.x;
         V.spl[i].y = 0.0f;
-        V.spl[i].vx = (arena_frand() - 0.5f) * 160.0f * strength;
-        V.spl[i].vy = (120.0f + arena_frand() * 260.0f) * strength;
+        const bool column = i & 1;   /* half go straight up as a column */
+        V.spl[i].vx = (arena_frand() - 0.5f) * (column ? 40.0f : 170.0f) * strength;
+        V.spl[i].vy = (column ? 300.0f + arena_frand() * 260.0f : 110.0f + arena_frand() * 220.0f) * strength;
         V.spl[i].life = 0.6f + arena_frand() * 0.6f;
     }
 }
@@ -298,6 +327,7 @@ static void trick_update(float dt)
 static bool update(float dt, const ev_input_t *in)
 {
     V.t += dt;
+    V.fdt = dt;
     if (V.msg_t > 0.0f) {
         V.msg_t -= dt;
     }
@@ -310,12 +340,19 @@ static bool update(float dt, const ev_input_t *in)
             msg("TAP TO DIVE", C_YELLOW, 99.0f);
             audio_tone(880.0f, 880.0f, 60, 0.3f);
         }
-        if (V.t > 0.9f && (in->tap || in->btn_ai)) {
-            V.ph = PH_AIR;
-            V.t = 0.0f;
+        if (V.t > 0.9f && V.launch <= 0.0f && (in->tap || in->btn_ai)) {
+            V.launch = 0.001f;   /* crouch + arm swing first */
             V.msg = NULL;
-            audio_play(SND_WHOOSH, 0.6f);
-            board_vibrate(60);
+        }
+        if (V.launch > 0.0f) {
+            V.launch += dt;
+            if (V.launch >= 0.35f) {
+                V.launch = 0.0f;
+                V.ph = PH_AIR;
+                V.t = 0.0f;
+                audio_play(SND_WHOOSH, 0.6f);
+                board_vibrate(60);
+            }
         }
         break;
 
@@ -327,6 +364,10 @@ static bool update(float dt, const ev_input_t *in)
         trick_update(dt);
         stick_pose_t p;
         const float rot = diver_pose(&p);
+        V.ghost_rot[1] = V.ghost_rot[0];
+        V.ghost_p[1] = V.ghost_p[0];
+        V.ghost_rot[0] = rot;
+        V.ghost_p[0] = p;
         replay_rec(V.t, V.x, DIVER_Y, 0.9f, rot, 0.0f, (HEIGHT - V.h) * PPM_Y, &p);
         if (V.t >= V.air_t) {
             V.h = 0.0f;
@@ -457,10 +498,27 @@ static void render(void)
 
     stick_pose_t p;
     const float rot = diver_pose(&p);
+    const uint16_t body = stick_player_body();
     if (V.ph == PH_READY) {
-        stick_draw(150.0f, DIVER_Y + 48.0f, 0.9f, &p, C_YELLOW, C_WHITE);
+        if (gfx_clip_y0() == 0) {
+            stick_ribbon_follow(&V.rib, 150.0f, DIVER_Y + 48.0f, 0.9f, &p, -20.0f, 0.0f, V.fdt);
+        }
+        stick_style(stick_player_band(), &V.rib);
+        stick_draw(150.0f, DIVER_Y + 48.0f, 0.9f, &p, body, C_WHITE);
     } else if (V.ph == PH_AIR) {
-        stick_draw_rot(V.x, DIVER_Y, 0.9f, &p, rot, C_YELLOW, C_WHITE);
+        /* smear: fading copies where he was while spinning fast */
+        const float spin = fabsf(rot - V.ghost_rot[1]);
+        if (spin > 0.18f && V.t > 0.1f) {
+            stick_draw_ghost(V.x - 3.0f, DIVER_Y, 0.9f, &V.ghost_p[1], V.ghost_rot[1], body, 60);
+            stick_draw_ghost(V.x - 1.5f, DIVER_Y, 0.9f, &V.ghost_p[0], 0.5f * (V.ghost_rot[0] + rot), body, 90);
+        }
+        if (gfx_clip_y0() == 0) {
+            /* falling: the air rushes up past him, so the ribbon streams upwards */
+            const float vfall = (G_DIVE * V.t - 1.2f) * PPM_Y;
+            stick_ribbon_follow_rot(&V.rib, V.x, DIVER_Y, 0.9f, &p, rot, -30.0f, -vfall, V.fdt);
+        }
+        stick_style(stick_player_band(), &V.rib);
+        stick_draw_rot(V.x, DIVER_Y, 0.9f, &p, rot, body, C_WHITE);
     }
 
     if (V.ph == PH_AIR || V.ph == PH_READY) {

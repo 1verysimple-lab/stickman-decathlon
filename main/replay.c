@@ -74,7 +74,8 @@ void replay_render(const char *title)
     for (int y = -gy; y < LCD_H; y += 60) {
         gfx_fill_rect(0, y, LCD_W, 1, RGB(30, 44, 80));
     }
-    stick_draw_rot(f->hx, f->hy, f->scale, &f->p, f->rot, C_YELLOW, C_WHITE);
+    stick_style(stick_player_band(), NULL);
+    stick_draw_rot(f->hx, f->hy, f->scale, &f->p, f->rot, stick_player_body(), C_WHITE);
 
     if (arena_rows(0, 50)) {
         if (((int)(s_skip_t * 2.5f)) & 1) {

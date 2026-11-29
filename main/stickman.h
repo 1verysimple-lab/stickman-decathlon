@@ -5,6 +5,7 @@
  * (0 = hanging/standing straight), positive = forward (the way he faces, +x).
  */
 
+#include <stdbool.h>
 #include <stdint.h>
 
 typedef struct {
@@ -12,7 +13,38 @@ typedef struct {
     float hip[2], knee[2];   /* [0] = far leg, [1] = near leg; knee bends the shin back */
     float sh[2], elb[2];     /* shoulders (absolute), elbows bend the forearm forward */
     float hip_dy;            /* raise (-) / lower (+) the hips, in px at scale 1 */
+    float head;              /* head tilt relative to the torso (+ = chin down / forward) */
 } stick_pose_t;
+
+/* Headband ribbon: a short spring-and-mass chain tied to the back of the head.
+ * Keep one in the event's state (so replays show it), call stick_ribbon_follow*
+ * once per update, and pass it to stick_style() before drawing. */
+#define RIBBON_N 4
+typedef struct {
+    float x[RIBBON_N], y[RIBBON_N], vx[RIBBON_N], vy[RIBBON_N];
+    bool init;
+} stick_ribbon_t;
+
+/** Style for the NEXT stick_draw / stick_draw_rot call only: headband colour
+ *  (0 = none) and an optional ribbon. */
+void stick_style(uint16_t band, const stick_ribbon_t *ribbon);
+
+/** Move the ribbon with the head. `air_vx/vy` = how the air moves past the
+ *  athlete on screen in px/s (e.g. -speed * pixels_per_metre for a runner
+ *  that the camera follows), so it streams out behind even when he's fixed
+ *  on screen. */
+void stick_ribbon_follow(stick_ribbon_t *r, float x, float y_feet, float s, const stick_pose_t *p,
+                         float air_vx, float air_vy, float dt);
+void stick_ribbon_follow_rot(stick_ribbon_t *r, float hx, float hy, float s, const stick_pose_t *p, float rot,
+                             float air_vx, float air_vy, float dt);
+
+/** Faded "smear" copy of the figure for fast moves (spins, flips). */
+void stick_draw_ghost(float hx, float hy, float s, const stick_pose_t *p, float rot, uint16_t col, uint8_t alpha);
+
+/** The athlete's colours (the active player's nation), set by the app. */
+void stick_player_set(uint16_t body, uint16_t band);
+uint16_t stick_player_body(void);
+uint16_t stick_player_band(void);
 
 /** Draw facing right with feet on y_feet. Height ~ 95 px at scale 1. */
 void stick_draw(float x, float y_feet, float scale, const stick_pose_t *p, uint16_t body, uint16_t head);

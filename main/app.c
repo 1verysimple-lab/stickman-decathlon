@@ -361,6 +361,13 @@ static void update(float dt)
         if (hit(R_RIGHT) || A.in.btn_ai) {
             click();
             motion_reset();
+            /* the athlete wears the nation's colours: jersey + headband */
+            if (my_country() < g_country_count) {
+                const country_t *c = &g_countries[my_country()];
+                stick_player_set(c->main, c->second != c->main ? c->second : C_WHITE);
+            } else {
+                stick_player_set(C_YELLOW, C_RED);
+            }
             rewind_begin(g_events[A.ev]);
             g_events[A.ev]->start();
             go(SC_PLAY);
