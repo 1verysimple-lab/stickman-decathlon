@@ -43,6 +43,8 @@ static struct {
     float sx, sy;                /* scope position (px) */
     float ph1, ph2, ph3;         /* sway phase offsets */
     float wind;                  /* -1..1 for this arrow */
+    float dx, dy, vx, vy;        /* wandering hand drift (px, px/s) */
+    float jolt_t;                /* time to the next twitch */
     float shot_x, shot_y;        /* where the arrow will land */
     bool gold_in;
     const char *msg;
@@ -69,6 +71,8 @@ static void next_arrow(void)
     A.sx = TGT_X;
     A.sy = TGT_Y + 120.0f;      /* raise the bow from below */
     A.gold_in = false;
+    A.dx = A.dy = A.vx = A.vy = 0.0f;
+    A.jolt_t = 1.2f + arena_frand() * 1.6f;
     A.msg = "HOLD STEADY";
     A.msg_col = C_WHITE;
 }
@@ -121,15 +125,34 @@ static bool update(float dt, const ev_input_t *in)
         break;
 
     case PH_AIM: {
-        /* hand sway: slow drift + tremor + breathing, growing after 4 s */
+        /* Hand sway, three layers you have to fight:
+         *  1. rhythmic sway + tremor + breathing, growing after 3 s
+         *  2. a wandering drift (random-forced spring) that pulls you off aim
+         *  3. sudden twitches every 1-3 s, with a tiny buzz so you can react */
         const float tt = A.t;
-        const float amp = 16.0f * (1.0f + fmaxf(0.0f, tt - 4.0f) * 0.35f);
+        const float amp = 26.0f * (1.0f + fmaxf(0.0f, tt - 3.0f) * 0.4f);
         const float swx = amp * (0.6f * sinf(1.3f * tt + A.ph1) + 0.3f * sinf(2.9f * tt + A.ph2)
                                  + 0.15f * sinf(7.1f * tt + A.ph3));
         const float swy = amp * (0.5f * sinf(1.1f * tt + A.ph2) + 0.25f * sinf(3.3f * tt + A.ph3))
-                          + 10.0f * sinf(tt * 1.6f);   /* breathing */
-        const float tx = TGT_X + swx + STEER_K * (motion_roll() - A.roll0);
-        const float ty = TGT_Y + swy + PITCH_SIGN * STEER_K * (motion_pitch() - A.pitch0);
+                          + 12.0f * sinf(tt * 1.6f);   /* breathing */
+
+        const float force = 1800.0f * (1.0f + fmaxf(0.0f, tt - 3.0f) * 0.25f);
+        A.vx += (-4.0f * A.dx - 2.5f * A.vx + (arena_frand() - 0.5f) * force) * dt;
+        A.vy += (-4.0f * A.dy - 2.5f * A.vy + (arena_frand() - 0.5f) * force) * dt;
+        A.jolt_t -= dt;
+        if (A.jolt_t <= 0.0f) {
+            A.jolt_t = 1.0f + arena_frand() * 2.0f;
+            const float a = arena_frand() * 6.2832f;
+            A.vx += cosf(a) * 230.0f;
+            A.vy += sinf(a) * 230.0f;
+            static const uint16_t p[] = {18};
+            board_haptic_pattern(p, 1, 0.5f);
+        }
+        A.dx = arena_clampf(A.dx + A.vx * dt, -95.0f, 95.0f);
+        A.dy = arena_clampf(A.dy + A.vy * dt, -95.0f, 95.0f);
+
+        const float tx = TGT_X + swx + A.dx + STEER_K * (motion_roll() - A.roll0);
+        const float ty = TGT_Y + swy + A.dy + PITCH_SIGN * STEER_K * (motion_pitch() - A.pitch0);
         const float k = fminf(1.0f, dt / 0.08f);
         A.sx += (tx - A.sx) * k;
         A.sy += (ty - A.sy) * k;
@@ -211,22 +234,19 @@ static bool update(float dt, const ev_input_t *in)
 
 static void draw_target(void)
 {
-    static const uint16_t cols[5] = {
-        RGB(245, 245, 245), RGB(30, 30, 35), RGB(40, 120, 230), RGB(225, 45, 50), RGB(255, 205, 40)
-    };
+    const uint16_t red = RGB(220, 35, 40), white = RGB(245, 245, 245);
     /* stand */
     gfx_line(TGT_X - 80, TGT_Y + 120, TGT_X - 110, TGT_Y + 220, 8.0f, RGB(120, 80, 45));
     gfx_line(TGT_X + 80, TGT_Y + 120, TGT_X + 110, TGT_Y + 220, 8.0f, RGB(120, 80, 45));
     gfx_fill_circle(TGT_X, TGT_Y, 10 * RING_W + 6, RGB(150, 120, 80));   /* straw boss */
-    for (int r = 10; r >= 1; r--) {
-        const uint16_t c = cols[(10 - r) / 2];
-        gfx_fill_circle(TGT_X, TGT_Y, (11 - r) * RING_W, c);
-    }
-    /* hairline between same-colour rings */
+    /* red / white rings, red bullseye (ring 10) */
     for (int r = 1; r <= 10; r++) {
-        gfx_ring_alpha(TGT_X, TGT_Y, r * RING_W, 1.0f, r <= 4 ? C_BLACK : C_WHITE, 90);
+        gfx_fill_circle(TGT_X, TGT_Y, (11 - r) * RING_W, (r & 1) ? white : red);
     }
-    gfx_fill_circle(TGT_X, TGT_Y, 2.0f, C_BLACK);
+    for (int r = 1; r <= 10; r++) {
+        gfx_ring_alpha(TGT_X, TGT_Y, r * RING_W, 1.0f, RGB(60, 20, 20), 110);
+    }
+    gfx_fill_circle(TGT_X, TGT_Y, 2.0f, white);
 }
 
 static void draw_arrow_hit(float x, float y)
@@ -274,13 +294,19 @@ static void draw_archer(void)
 
 static void draw_scope(float x, float y)
 {
-    gfx_ring_alpha(x, y, 22.0f, 2.5f, C_WHITE, 230);
-    gfx_ring_alpha(x, y, 23.5f, 1.0f, C_BLACK, 160);
-    gfx_fill_rect((int)x - 30, (int)y - 1, 20, 2, C_WHITE);
-    gfx_fill_rect((int)x + 10, (int)y - 1, 20, 2, C_WHITE);
-    gfx_fill_rect((int)x - 1, (int)y - 30, 2, 20, C_WHITE);
-    gfx_fill_rect((int)x - 1, (int)y + 10, 2, 20, C_WHITE);
-    gfx_fill_circle(x, y, 2.0f, C_RED);
+    /* black crosshair with a white halo: readable on both red and white rings */
+    gfx_ring_alpha(x, y, 22.0f, 4.5f, C_WHITE, 200);
+    gfx_ring_alpha(x, y, 22.0f, 2.0f, C_BLACK, 255);
+    gfx_fill_rect((int)x - 31, (int)y - 2, 22, 4, C_WHITE);
+    gfx_fill_rect((int)x + 9, (int)y - 2, 22, 4, C_WHITE);
+    gfx_fill_rect((int)x - 2, (int)y - 31, 4, 22, C_WHITE);
+    gfx_fill_rect((int)x - 2, (int)y + 9, 4, 22, C_WHITE);
+    gfx_fill_rect((int)x - 30, (int)y - 1, 20, 2, C_BLACK);
+    gfx_fill_rect((int)x + 10, (int)y - 1, 20, 2, C_BLACK);
+    gfx_fill_rect((int)x - 1, (int)y - 30, 2, 20, C_BLACK);
+    gfx_fill_rect((int)x - 1, (int)y + 10, 2, 20, C_BLACK);
+    gfx_fill_circle(x, y, 3.0f, C_WHITE);
+    gfx_fill_circle(x, y, 2.0f, C_BLACK);
 }
 
 static void render(void)
