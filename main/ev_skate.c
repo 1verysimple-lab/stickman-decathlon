@@ -35,7 +35,10 @@ static const char *TAG = "skate";
 #define LIP_X      37.0f
 #define KICK_H     2.4f
 #define DROP_H     12.0f
-#define POP_WIN    1.6f        /* metres before the lip where a pop counts */
+#define POP_WIN    4.5f        /* metres before the lip where a pop counts (~0.35 s) */
+#define POP_PERF   0.4f        /* last 40% of the window (nearest the lip) is PERFECT */
+#define POP_LATE   0.15f       /* s after leaving the lip where a tap still pops (LATE) */
+#define POP_EARLY  3.0f        /* m before the window where a tap is a wasted early pop */
 #define NTRICK     4
 #define HOLD_T     0.38f
 #define CIRCLE_R   46.0f
@@ -225,11 +228,17 @@ static void ride(float dt, bool tap)
         K.cued = true;
         cue(CUE_TAP);
     }
-    if (!K.popped && K.x > KICK_START - 6.0f && tap) {
+    /* taps far from the kicker are ignored; just before the window they waste the pop */
+    if (!K.popped && tap && to_lip <= POP_WIN + POP_EARLY) {
         K.popped = true;
-        K.pop_q = (to_lip >= 0.0f && to_lip <= POP_WIN) ? 1.0f - to_lip / POP_WIN * 0.7f : 0.0f;
-        msg(K.pop_q > 0.8f ? "PERFECT POP!" : (K.pop_q > 0.0f ? "POP!" : "TOO EARLY"),
-            K.pop_q > 0.8f ? C_GREEN : (K.pop_q > 0.0f ? C_YELLOW : C_ORANGE), 1.0f);
+        if (to_lip <= POP_WIN) {
+            const float u = to_lip / POP_WIN;   /* 0 at the lip, 1 at the start of the window */
+            K.pop_q = u <= POP_PERF ? 1.0f : 1.0f - (u - POP_PERF) / (1.0f - POP_PERF) * 0.55f;
+        } else {
+            K.pop_q = 0.0f;
+        }
+        msg(K.pop_q >= 0.99f ? "PERFECT POP!" : (K.pop_q > 0.0f ? "POP!" : "TOO EARLY"),
+            K.pop_q >= 0.99f ? C_GREEN : (K.pop_q > 0.0f ? C_YELLOW : C_ORANGE), 1.0f);
         audio_play(SND_CLACK, 0.8f);
     }
     if (K.x >= LIP_X) {
@@ -249,9 +258,17 @@ static void ride(float dt, bool tap)
 
 /* ---------- air: ball steers into trick circles ---------- */
 
-static void air(float dt)
+static void air(float dt, bool tap)
 {
     K.air_t += dt;
+    if (!K.popped && tap && K.air_t <= POP_LATE) {
+        /* a hair late off the lip still pops, just not as high */
+        K.popped = true;
+        K.pop_q = 0.6f;
+        K.vy += 2.4f * K.pop_q;
+        msg("LATE POP", C_YELLOW, 1.0f);
+        audio_play(SND_CLACK, 0.8f);
+    }
     K.x += K.vx * dt;
     K.h += K.vy * dt;
     K.vy -= 9.81f * dt;
@@ -386,7 +403,7 @@ static bool update(float dt, const ev_input_t *in)
         break;
     }
     case PH_AIR:
-        air(dt);
+        air(dt, in->tap || in->btn_ai);
         break;
     case PH_LAND:
         K.v = fmaxf(0.0f, K.v - 6.0f * dt);
@@ -461,7 +478,7 @@ static void draw_course(void)
     for (float x = LIP_X - POP_WIN; x < LIP_X; x += 0.2f) {
         const float k = 1.0f - (LIP_X - x) / POP_WIN;
         gfx_line(sx_of(x), sy_of(course_h(x)), sx_of(x + 0.2f), sy_of(course_h(x + 0.2f)), 6.0f,
-                 k > 0.6f ? C_GREEN : RGB(60, 150, 80));
+                 k > 1.0f - POP_PERF ? C_GREEN : RGB(60, 150, 80));
     }
     const float fy = sy_of(KICK_H);
     gfx_fill_rect((int)lx - 2, (int)fy - 46, 3, 46, C_WHITE);
@@ -543,7 +560,7 @@ static void render(void)
                 gfx_fill_rect(x0 - 2, y - 2, w + 4, 18, C_DARK);
                 const int g0 = x0 + (int)(w * (span - POP_WIN) / span);
                 gfx_fill_rect(g0, y, x0 + w - g0, 14, RGB(40, 110, 60));
-                gfx_fill_rect(x0 + w - (int)(w * 0.5f * POP_WIN / span), y, (int)(w * 0.5f * POP_WIN / span), 14, C_GREEN);
+                gfx_fill_rect(x0 + w - (int)(w * POP_PERF * POP_WIN / span), y, (int)(w * POP_PERF * POP_WIN / span), 14, C_GREEN);
                 const int mx = x0 + (int)(w * arena_clampf((span - to_lip) / span, 0.0f, 1.0f));
                 gfx_fill_rect(mx - 3, y - 5, 6, 24, C_WHITE);
             }
