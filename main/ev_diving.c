@@ -6,8 +6,8 @@
  * screen: hold the ball inside one to perform that trick (~0.45 s). Slipping
  * out mid-trick breaks it (-2). Repeating a trick scores half. In the last
  * moments the ENTRY circle lights up in the middle: be in it at the splash for
- * a clean entry; hitting the water mid-trick is a SMACK. 3.2 s of air time
- * (the real fall time from 50 m). Three dives, best counts, each followed by
+ * a clean entry; hitting the water mid-trick is a SMACK. ~4.1 s of air time
+ * ("movie" gravity; a real 50 m fall is 3.2 s). Three dives, best counts, each followed by
  * a slow-motion replay.
  */
 
@@ -38,7 +38,9 @@ static const char *TAG = "diving";
 #define RING_RAD    125.0f
 #define ENTRY_R     40.0f
 #define ENTRY_WIN   0.7f        /* entry circle shows for the last 0.7 s */
-#define BALL_K      2600.0f     /* px/s^2 per unit of tilt (sine) */
+#define BALL_K      3600.0f     /* px/s^2 per unit of tilt (sine) */
+#define BALL_FRIC   3.5f        /* higher = stops where you put it */
+#define G_DIVE      6.5f        /* "movie" gravity: ~4.1 s of hang time for tricks */
 #define PITCH_SIGN  1.0f
 #define ROLL_SIGN   (-1.0f)     /* Blues: left/right was reversed */
 #define TURBULENCE  350.0f
@@ -117,7 +119,7 @@ static void new_dive(void)
     V.entry_bonus = 0.0f;
     V.smack = false;
     /* fall from rest (plus a small hop): h = 50 + 1.2 t - g t^2 / 2 */
-    V.air_t = (1.2f + sqrtf(1.2f * 1.2f + 2.0f * 9.81f * HEIGHT)) / 9.81f;
+    V.air_t = (1.2f + sqrtf(1.2f * 1.2f + 2.0f * G_DIVE * HEIGHT)) / G_DIVE;
     replay_clear();
     msg("HOLD STILL", C_WHITE, 99.0f);
 }
@@ -227,7 +229,7 @@ static void ball_update(float dt)
     const float ay = PITCH_SIGN * BALL_K * (motion_pitch() - V.pitch0) + (arena_frand() - 0.5f) * TURBULENCE;
     V.bvx += ax * dt;
     V.bvy += ay * dt;
-    const float fr = expf(-dt * 2.5f);
+    const float fr = expf(-dt * BALL_FRIC);
     V.bvx *= fr;
     V.bvy *= fr;
     V.bx += V.bvx * dt;
@@ -317,7 +319,7 @@ static bool update(float dt, const ev_input_t *in)
         break;
 
     case PH_AIR: {
-        V.h = HEIGHT + 1.2f * V.t - 4.905f * V.t * V.t;
+        V.h = HEIGHT + 1.2f * V.t - 0.5f * G_DIVE * V.t * V.t;
         V.x = 150.0f + 30.0f * V.t;
         audio_set_water_level(arena_clampf(V.t / V.air_t, 0.0f, 1.0f) * 0.6f);   /* wind rush */
         ball_update(dt);

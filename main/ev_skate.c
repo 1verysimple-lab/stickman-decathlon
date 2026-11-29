@@ -178,16 +178,17 @@ static void end_run(const char *m, uint16_t c)
 
 /* ---------- ride: balance + speed ---------- */
 
-static void ride(float dt, float up)
+static void ride(float dt, bool tap)
 {
     /* balance is an unstable pendulum: bumps push it, your tilt pushes back */
     const float r = ROLL_SIGN * (motion_roll() - K.roll0);
     K.bump_t -= dt;
     if (K.bump_t <= 0.0f) {
-        K.bump_t = 0.5f + arena_frand() * 0.7f;
-        K.bal_v += (arena_frand() - 0.5f) * (1.2f + 0.08f * K.v);
+        K.bump_t = 0.7f + arena_frand() * 0.8f;
+        K.bal_v += (arena_frand() - 0.5f) * (0.7f + 0.04f * K.v);   /* gentle bumps */
     }
-    K.bal_v += (2.5f * K.bal - 9.0f * r - 1.5f * K.bal_v) * dt;
+    /* mildly tippy, strong correction from your tilt, well damped */
+    K.bal_v += (1.2f * K.bal - 13.0f * r - 2.8f * K.bal_v) * dt;
     K.bal += K.bal_v * dt;
     if (fabsf(K.bal) > 0.65f && !K.warned) {
         K.warned = true;
@@ -211,15 +212,15 @@ static void ride(float dt, float up)
     K.h = course_h(K.x);
     audio_set_water_level(arena_clampf(K.v / 14.0f, 0.0f, 1.0f) * 0.5f);   /* wheel roar */
 
-    /* pop: flick up near the lip */
+    /* pop: tap the screen near the lip (keeps the board steady for the air tricks) */
     const float to_lip = LIP_X - K.x;
     const float cue_at = 0.25f * K.v;
     cue_approach(&K.appr, to_lip - cue_at, 10.0f, dt);
     if (!K.cued && to_lip <= cue_at) {
         K.cued = true;
-        cue(CUE_FLICK);
+        cue(CUE_TAP);
     }
-    if (!K.popped && K.x > KICK_START - 6.0f && up > 1.5f) {
+    if (!K.popped && K.x > KICK_START - 6.0f && tap) {
         K.popped = true;
         K.pop_q = (to_lip >= 0.0f && to_lip <= POP_WIN) ? 1.0f - to_lip / POP_WIN * 0.7f : 0.0f;
         msg(K.pop_q > 0.8f ? "PERFECT POP!" : (K.pop_q > 0.0f ? "POP!" : "TOO EARLY"),
@@ -355,9 +356,6 @@ static bool update(float dt, const ev_input_t *in)
     if (K.msg_t > 0.0f) {
         K.msg_t -= dt;
     }
-    float dyn, up;
-    motion_take_peaks(&dyn, &up);
-
     switch (K.ph) {
     case PH_READY:
         if (K.t > 0.9f && K.t - dt <= 0.9f) {
@@ -374,7 +372,7 @@ static bool update(float dt, const ev_input_t *in)
         }
         break;
     case PH_RIDE:
-        ride(dt, up);
+        ride(dt, in->tap || in->btn_ai);
         break;
     case PH_AIR:
         air(dt);
@@ -540,7 +538,7 @@ static float result(void)
 
 const event_def_t ev_skate = {
     .name = "SKATEBOARD",
-    .how = {"TILT L/R TO BALANCE", "FLICK UP AT THE LIP", "ROLL BALL TO TRICKS", "LAND IN THE CENTRE"},
+    .how = {"TILT L/R TO BALANCE", "TAP AT THE LIP TO POP", "ROLL BALL TO TRICKS", "LAND IN THE CENTRE"},
     .lower_better = false,
     .unit = "PTS",
     .pts_zero = 3.0f,
