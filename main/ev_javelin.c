@@ -387,6 +387,7 @@ static float result(void)
 }
 
 const event_def_t ev_javelin = {
+    .state = &J, .state_size = sizeof(J),
     .name = "JAVELIN",
     .how = {"TILT L + R TO RUN UP", "TIP FORWARD/BACK TO", "AIM ~36 DEG, THRUST", "THE BOARD ON THE CUE"},
     .lower_better = false,

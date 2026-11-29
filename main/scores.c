@@ -61,11 +61,13 @@ void scores_init(void)
      * v3: event 6 changed from 110 m hurdles (seconds) to high diving (points).
      * v4: event 4 changed from high jump (metres) to skateboard (points).
      * v5: event 5 changed from 400 m to swimming 200 m (different times).
-     * v6: event 2 changed from long jump (metres) to track cycling (seconds). */
+     * v6: event 2 changed from long jump (metres) to track cycling (seconds).
+     * v7: event 4 changed from skateboard (points) to discus (metres); the old
+     *     ring-ball discus (event 7) became the hammer and keeps its records. */
     static const struct { uint8_t ver; int ev; } changed[] = {
-        {2, EV_ARCHERY}, {3, EV_DIVING}, {4, EV_SKATE}, {5, EV_SWIM}, {6, EV_CYCLE},
+        {2, EV_ARCHERY}, {3, EV_DIVING}, {4, EV_DISCUS}, {5, EV_SWIM}, {6, EV_CYCLE}, {7, EV_DISCUS},
     };
-    const uint8_t latest = 6;
+    const uint8_t latest = 7;
     if (ver < latest) {
         for (size_t i = 0; i < sizeof(changed) / sizeof(changed[0]); i++) {
             if (ver < changed[i].ver) {

@@ -28,6 +28,7 @@
 #include "app.h"
 #include "countries.h"
 #include "players.h"
+#include "rewind.h"
 
 static const char *TAG = "app";
 
@@ -49,12 +50,12 @@ static const char *TAG = "app";
 
 typedef enum {
     SC_MENU, SC_EVENTS, SC_INTRO, SC_PLAY, SC_RESULT, SC_SUMMARY, SC_RECORDS, SC_SETTINGS,
-    SC_PLAYERS, SC_NAME, SC_COUNTRY, SC_CARD,
+    SC_PLAYERS, SC_NAME, SC_COUNTRY, SC_CARD, SC_REPLAY,
 } scene_t;
 
 static const char *s_ev_names[EV_COUNT] = {
-    "100 M DASH", "CYCLING 750M", "SHOT PUT", "SKATEBOARD", "SWIM 200 M",
-    "HIGH DIVING", "DISCUS", "JAVELIN", "ARCHERY", "KAYAK 200 M",
+    "100 M DASH", "CYCLING 750M", "SHOT PUT", "DISCUS", "SWIM 200 M",
+    "HIGH DIVING", "HAMMER", "JAVELIN", "ARCHERY", "KAYAK 200 M",
 };
 
 static struct {
@@ -202,6 +203,7 @@ static void format_best(int ev, char *buf, int len)
 static const rect_t R_DECA = {40, 176, 190, 56}, R_EVENTS = {250, 176, 190, 56};
 static const rect_t R_RECORDS = {40, 244, 190, 56}, R_SETTINGS = {250, 244, 190, 56};
 static const rect_t R_LEFT = {40, 316, 190, 52}, R_RIGHT = {250, 316, 190, 52};
+static const rect_t R_REPLAY = {150, 380, 180, 46};
 
 static rect_t event_tile(int i)
 {
@@ -359,6 +361,7 @@ static void update(float dt)
         if (hit(R_RIGHT) || A.in.btn_ai) {
             click();
             motion_reset();
+            rewind_begin(g_events[A.ev]);
             g_events[A.ev]->start();
             go(SC_PLAY);
         } else if (hit(R_LEFT) || A.in.btn_boot) {
@@ -368,14 +371,31 @@ static void update(float dt)
         }
         break;
 
-    case SC_PLAY:
-        if (g_events[A.ev]->update(dt, &A.in)) {
+    case SC_PLAY: {
+        const bool over = g_events[A.ev]->update(dt, &A.in);
+        rewind_record(dt);
+        if (over) {
             finish_event();
+        }
+        break;
+    }
+
+    case SC_REPLAY:
+        if (!rewind_step(dt) || (A.t > 0.4f && (A.in.tap || A.in.btn_boot || A.in.btn_ai))) {
+            go(SC_RESULT);
+            A.t = 0.6f;   /* buttons live straight away */
         }
         break;
 
     case SC_RESULT:
         if (A.t < 0.6f) {
+            break;
+        }
+        if (hit(R_REPLAY) && rewind_available()) {
+            click();
+            /* races: the final seconds in slow motion; attempts: the best one at full speed */
+            rewind_play(rewind_is_best_attempt() ? 1.0f : 0.5f);
+            go(SC_REPLAY);
             break;
         }
         if (A.deca) {
@@ -696,6 +716,24 @@ static void render_result(void)
         button(R_LEFT, "RETRY", false, C_CYAN);
         button(R_RIGHT, "EVENTS", true, C_GREEN);
     }
+    if (rewind_available()) {
+        button(R_REPLAY, rewind_is_best_attempt() ? "BEST REPLAY" : "REPLAY", false, C_YELLOW);
+    }
+}
+
+static void render_replay(void)
+{
+    g_events[A.ev]->render();
+    /* broadcast-style overlay: REC dot, label, progress */
+    if (arena_rows(440, 480)) {
+        gfx_fill_rect_alpha(0, 444, LCD_W, 36, C_BLACK, 150);
+        if (((int)(A.t * 2.0f) & 1) == 0) {
+            gfx_fill_circle(30, 462, 7, C_RED);
+        }
+        gfx_text(46, 455, rewind_is_best_attempt() ? "BEST ATTEMPT" : "REPLAY", 2, C_WHITE);
+        gfx_fill_rect(250, 458, 200, 8, C_DARK);
+        gfx_fill_rect(250, 458, (int)(200 * rewind_progress()), 8, C_YELLOW);
+    }
 }
 
 static void render_summary(void)
@@ -917,6 +955,7 @@ static void render(void)
     case SC_EVENTS:   render_events(); break;
     case SC_INTRO:    render_intro(); break;
     case SC_PLAY:     g_events[A.ev]->render(); break;
+    case SC_REPLAY:   render_replay(); break;
     case SC_RESULT:   render_result(); break;
     case SC_SUMMARY:  render_summary(); break;
     case SC_RECORDS:  render_records(); break;
@@ -926,7 +965,7 @@ static void render(void)
     case SC_COUNTRY:  render_country(); break;
     case SC_CARD:     render_card(); break;
     }
-    if (A.touching && A.sc != SC_PLAY) {
+    if (A.touching && A.sc != SC_PLAY && A.sc != SC_REPLAY) {
         gfx_ring_alpha((float)A.in.tx, (float)A.in.ty, 20.0f, 3.0f, C_WHITE, 200);
     }
 }

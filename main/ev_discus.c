@@ -1,10 +1,12 @@
 /*
- * Event 7: DISCUS — spin around (or turn the board like a dial), then TAP to
- * let go when you're facing the field.
+ * Event 4: DISCUS: shake to spin up, then PUNCH to throw.
  *
- * Power = spin speed at release. Direction = where you're facing when you let
- * go: the dial shows the throwing sector; outside it is a foul. 12 seconds,
- * at least one full turn, three attempts.
+ * 1. Shake the board as fast as you can: the thrower spins faster and faster
+ *    in the circle (spin meter).
+ * 2. After 3.5 turns (or 6 s) you get the THROW buzz + whoosh: you have about
+ *    a second to give the board one hard punch / push.
+ * 3. The mark = spin score + punch score; then the throw plays out.
+ * Three attempts, best counts. No punch in time = foul.
  */
 
 #include <math.h>
@@ -24,29 +26,49 @@ static const char *TAG = "discus";
 #define PPM        7.0f
 #define CAM_X      120.0f
 #define GROUND_Y   404.0f
-#define SECTOR     45.0f      /* +- degrees that count as facing the field */
-#define TIME_LIMIT 12.0f
+#define TURNS      3.5f      /* spin turns before the throw buzz (~3 s flat out) */
+#define SPIN_MAX_T 6.0f      /* ...or this many seconds, whichever first */
+#define TURN_RATE  2.6f      /* turns per second at full spin */
+#define PUNCH_WIN  1.0f      /* seconds after the buzz to punch */
+#define PUNCH_DEAD 0.08f     /* ignore the first moment (still shaking) */
+#define PUNCH_G    2.6f      /* a punch must beat this */
+#define PUNCH_TOP  7.0f      /* this hard (g) = full punch score */
 
-typedef enum { PH_READY, PH_SPIN, PH_FLIGHT, PH_LAND, PH_DONE } phase_t;
+typedef enum { PH_READY, PH_SPIN, PH_PUNCH, PH_RELEASE, PH_FLIGHT, PH_LAND, PH_DONE } phase_t;
 
 static struct {
     phase_t ph;
     float t;
     attempts_t att;
-    float spin, rate, heading;    /* total degrees, deg/s, 0..360 */
+    float spin;          /* 0..1 spin speed */
+    float angle;         /* thrower facing, radians (turns * 2pi) */
+    float turns;
+    float spin_score, punch_score;   /* 0..1 each */
+    float punch_peak;
+    bool punching;
+    float punch_t;
     float mark, apex, flight_T;
     float bx, by, cam;
     bool foul;
-    float last_tick;              /* for the whoosh per half turn */
-    bool in_sector;               /* for the "let go now" ding */
-    ringball_t rb;                /* the wind-up: ball around the ring track */
+    float dust_t;
+    struct { float x, y, life; } dust[12];
+    int dust_i;
+    float last_turn;
     const char *msg;
     uint16_t msg_col;
+    float msg_t;
 } Q;
 
 static inline float sx_of(float d)
 {
     return CAM_X + (d - Q.cam) * PPM;
+}
+
+static void msg(const char *m, uint16_t c, float t)
+{
+    Q.msg = m;
+    Q.msg_col = c;
+    Q.msg_t = t;
 }
 
 static void new_attempt(void)
@@ -55,8 +77,11 @@ static void new_attempt(void)
     Q.t = 0.0f;
     Q.cam = 0.0f;
     Q.foul = false;
-    Q.msg = "HOLD STILL";
-    Q.msg_col = C_WHITE;
+    Q.spin = Q.angle = Q.turns = 0.0f;
+    Q.spin_score = Q.punch_score = 0.0f;
+    Q.punching = false;
+    Q.last_turn = 0.0f;
+    msg("GET READY TO SHAKE", C_WHITE, 99.0f);
 }
 
 static void start(void)
@@ -65,89 +90,114 @@ static void start(void)
     new_attempt();
 }
 
-static float sector_err(void)
-{
-    return fminf(Q.heading, 360.0f - Q.heading);
-}
-
 static void foul(const char *why)
 {
     Q.foul = true;
     Q.ph = PH_LAND;
     Q.t = 0.0f;
-    Q.msg = why;
-    Q.msg_col = C_RED;
+    msg(why, C_RED, 99.0f);
     audio_play(SND_WHISTLE, 0.7f);
+    audio_play(SND_OOH, 0.4f);
     board_vibrate(250);
 }
 
 static void release(void)
 {
-    const float err = sector_err();
-    if (err > SECTOR) {
-        foul("OUT OF SECTOR");
-        return;
-    }
-    float pw = arena_clampf((fabsf(Q.rate) - 60.0f) / 260.0f, 0.0f, 1.0f);   /* ring speed, deg/s */
-    pw = powf(pw, 0.85f);
-    Q.mark = fmaxf(1.0f, 8.0f + 62.0f * pw * (1.0f - 0.35f * err / SECTOR));
-    Q.apex = Q.mark * 0.18f;
-    Q.flight_T = 1.2f + Q.mark / 30.0f;
-    Q.ph = PH_FLIGHT;
+    /* the two halves add up: spin is worth up to 42 m, the punch up to 24 m */
+    Q.punch_score = arena_clampf((Q.punch_peak - PUNCH_G) / (PUNCH_TOP - PUNCH_G), 0.0f, 1.0f);
+    Q.mark = 6.0f + 42.0f * powf(Q.spin_score, 1.2f) + 24.0f * powf(Q.punch_score, 0.8f);
+    Q.apex = Q.mark * 0.16f;
+    Q.flight_T = 1.1f + Q.mark / 32.0f;
+    Q.ph = PH_RELEASE;
     Q.t = 0.0f;
-    audio_play_pitch(SND_WHOOSH, 0.7f, 0.9f);
-    board_haptic_rumble(200, 0.8f);
-    ESP_LOGI(TAG, "release: %.0f deg turned, rate %.0f dps (pw %.2f), sector err %.0f -> %.2f m",
-             Q.spin, Q.rate, pw, err, Q.mark);
+    msg(NULL, C_WHITE, 0.0f);
+    audio_play_pitch(SND_WHOOSH, 0.8f, 0.85f + 0.3f * Q.punch_score);
+    board_haptic_rumble(220, 0.9f);
+    ESP_LOGI(TAG, "throw: spin %.2f punch %.2fg (%.2f) -> %.2f m", Q.spin_score, Q.punch_peak, Q.punch_score, Q.mark);
 }
 
 static bool update(float dt, const ev_input_t *in)
 {
     Q.t += dt;
+    if (Q.msg_t > 0.0f && Q.msg_t < 90.0f) {
+        Q.msg_t -= dt;
+    }
+    for (int i = 0; i < 12; i++) {
+        if (Q.dust[i].life > 0.0f) {
+            Q.dust[i].life -= dt;
+            Q.dust[i].y -= 18.0f * dt;
+        }
+    }
+    float dyn, up;
+    motion_take_peaks(&dyn, &up);
 
     switch (Q.ph) {
     case PH_READY:
-        if (Q.t > 1.0f && Q.t - dt <= 1.0f) {
-            ringball_reset(&Q.rb, 180.0f);   /* start at the back, opposite the field */
-        }
-        if (Q.t > 1.3f) {
+        if (Q.t > 1.2f) {
             Q.ph = PH_SPIN;
             Q.t = 0.0f;
-            Q.msg = "SPIN! TAP TO THROW";
-            Q.msg_col = C_YELLOW;
-            audio_tone(880.0f, 880.0f, 80, 0.35f);
+            msg("SHAKE! SHAKE! SHAKE!", C_YELLOW, 1.2f);
+            audio_tone(880.0f, 1320.0f, 120, 0.5f);
+            board_vibrate(80);
         }
         break;
 
     case PH_SPIN: {
-        /* Wind-up: roll the ball around the ring with tilt instead of spinning
-         * the board (safer, and you can see what you're doing). */
-        ringball_update(&Q.rb, dt);
-        Q.spin = Q.rb.deg;
-        Q.rate = ringball_ang_speed(&Q.rb);
-        Q.heading = fmodf(180.0f + Q.spin + 3600.0f, 360.0f);   /* 0 = facing the field */
-        const float half = floorf(fabsf(Q.spin) / 180.0f);
-        if (half != Q.last_tick && fabsf(Q.rate) > 60.0f) {
-            Q.last_tick = half;
-            audio_tone(180.0f + fabsf(Q.rate) * 0.9f, 120.0f, 50, 0.25f);
+        /* spin speed follows how hard you shake, with a bit of inertia */
+        const float target = tanhf(motion_shake_rate() / 11.0f);
+        Q.spin += (target - Q.spin) * fminf(1.0f, dt * (target > Q.spin ? 2.2f : 1.2f));
+        Q.turns += (0.35f + 0.65f * Q.spin) * TURN_RATE * dt * (0.25f + 0.75f * Q.spin);
+        Q.angle = Q.turns * 6.28318f;
+        /* one whoosh per turn, pitched by speed */
+        if (floorf(Q.turns) > Q.last_turn) {
+            Q.last_turn = floorf(Q.turns);
+            audio_play_pitch(SND_WHOOSH, 0.25f + 0.3f * Q.spin, 0.7f + 0.5f * Q.spin);
         }
-        /* Eyes-free release: ding each time you swing round to face the field. */
-        const bool facing = sector_err() <= SECTOR;
-        if (facing && !Q.in_sector && fabsf(Q.spin) >= 360.0f) {
-            cue(CUE_RELEASE);
+        /* feet scuffing the circle */
+        Q.dust_t -= dt;
+        if (Q.dust_t <= 0.0f && Q.spin > 0.2f) {
+            Q.dust_t = 0.12f - 0.08f * Q.spin;
+            Q.dust[Q.dust_i].x = (arena_frand() - 0.5f) * 30.0f;
+            Q.dust[Q.dust_i].y = GROUND_Y - 2.0f;
+            Q.dust[Q.dust_i].life = 0.5f;
+            Q.dust_i = (Q.dust_i + 1) % 12;
         }
-        Q.in_sector = facing;
-        if (in->tap || in->btn_ai || in->btn_boot) {
-            if (fabsf(Q.spin) < 360.0f) {
-                foul("ONE LAP FIRST!");
-            } else {
-                release();
-            }
-        } else if (Q.t > TIME_LIMIT) {
-            foul("TIME! FOUL");
+        if (Q.turns >= TURNS || Q.t >= SPIN_MAX_T) {
+            Q.spin_score = Q.spin;
+            Q.ph = PH_PUNCH;
+            Q.t = 0.0f;
+            msg("PUNCH!", C_GREEN, 99.0f);
+            cue(CUE_THROW);
         }
         break;
     }
+
+    case PH_PUNCH:
+        /* keep turning on momentum while you get ready to punch */
+        Q.turns += Q.spin * TURN_RATE * 0.8f * dt;
+        Q.angle = Q.turns * 6.28318f;
+        if (!Q.punching && Q.t > PUNCH_DEAD && dyn > PUNCH_G) {
+            Q.punching = true;
+            Q.punch_t = 0.0f;
+            Q.punch_peak = dyn;
+        } else if (Q.punching) {
+            Q.punch_peak = fmaxf(Q.punch_peak, dyn);
+            Q.punch_t += dt;
+            if (Q.punch_t > 0.12f) {
+                release();
+            }
+        } else if (Q.t > PUNCH_WIN) {
+            foul("TOO LATE!");
+        }
+        break;
+
+    case PH_RELEASE:
+        /* the unwind: 0.35 s of the throwing action, then the disc flies */
+        if (Q.t > 0.35f) {
+            Q.ph = PH_FLIGHT;
+            Q.t = 0.0f;
+        }
+        break;
 
     case PH_FLIGHT: {
         const float u = fminf(1.0f, Q.t / Q.flight_T);
@@ -157,21 +207,21 @@ static bool update(float dt, const ev_input_t *in)
         if (u >= 1.0f) {
             Q.ph = PH_LAND;
             Q.t = 0.0f;
-            audio_play_pitch(SND_THUD, 0.9f, 1.0f);
+            audio_play_pitch(SND_THUD, 0.9f, 1.1f);
             board_vibrate(70);
-            audio_set_water_level(0.3f);
             static char buf[16];
             snprintf(buf, sizeof(buf), "%.2f M", Q.mark);
-            Q.msg = buf;
-            Q.msg_col = C_YELLOW;
+            msg(buf, C_YELLOW, 99.0f);
+            if (Q.mark > 50.0f) {
+                audio_play(SND_CHEER, 0.4f);
+            }
         }
         break;
     }
 
     case PH_LAND:
-        if (Q.t > 2.2f || (Q.t > 0.8f && in->tap)) {
+        if (Q.t > 2.4f || (Q.t > 0.8f && in->tap)) {
             attempts_add(&Q.att, Q.foul ? -1.0f : Q.mark);
-            audio_set_water_level(0.0f);
             if (Q.att.n >= ATTEMPTS) {
                 Q.ph = PH_DONE;
                 Q.t = 0.0f;
@@ -182,8 +232,7 @@ static bool update(float dt, const ev_input_t *in)
                 } else {
                     snprintf(buf, sizeof(buf), "BEST %.2f M", b);
                 }
-                Q.msg = buf;
-                Q.msg_col = C_GOLD;
+                msg(buf, C_GOLD, 99.0f);
             } else {
                 new_attempt();
             }
@@ -199,38 +248,33 @@ static bool update(float dt, const ev_input_t *in)
     return false;
 }
 
-/* Wind-up ring: concrete track, the release sector (green, at the top, facing
- * the field) and the ball. */
-static void draw_ring(void)
+/* ---------- drawing ---------- */
+
+static void draw_meter(int x, int y, int w, float k, const char *label, uint16_t col)
 {
-    ringball_draw_track(RGB(120, 124, 132), RGB(70, 74, 84));
-    const int segs = 8;
-    for (int i = 0; i < segs; i++) {
-        const float a0 = (-SECTOR + 2.0f * SECTOR * i / segs) * 0.0174533f;
-        const float a1 = (-SECTOR + 2.0f * SECTOR * (i + 1) / segs) * 0.0174533f;
-        const float xs[4] = {RING_CX + sinf(a0) * RING_RIN, RING_CX + sinf(a0) * RING_ROUT,
-                             RING_CX + sinf(a1) * RING_ROUT, RING_CX + sinf(a1) * RING_RIN};
-        const float ys[4] = {RING_CY - cosf(a0) * RING_RIN, RING_CY - cosf(a0) * RING_ROUT,
-                             RING_CY - cosf(a1) * RING_ROUT, RING_CY - cosf(a1) * RING_RIN};
-        gfx_fill_quad(xs, ys, RGB(60, 150, 80));
+    const int nseg = 16, gap = 2, sw = (w - (nseg - 1) * gap) / nseg;
+    for (int i = 0; i < nseg; i++) {
+        const float lo = (float)i / nseg;
+        const uint16_t c = lo >= 0.8f ? C_GOLD : (lo >= 0.5f ? C_YELLOW : col);
+        gfx_fill_rect(x + i * (sw + gap), y, sw, 12, k > lo ? c : RGB(30, 40, 50));
     }
-    gfx_text_c((int)RING_CX, (int)(RING_CY - RING_ROUT - 2), "THROW", 1, C_WHITE);
-    const bool good = sector_err() <= SECTOR && fabsf(Q.spin) >= 360.0f;
-    ringball_draw_ball(&Q.rb, good ? C_GREEN : RGB(230, 200, 60));
+    gfx_text(x, y + 16, label, 1, C_WHITE);
 }
 
 static void render(void)
 {
-    char buf[24];
-    arena_stadium(Q.cam * PPM, Q.ph == PH_FLIGHT || Q.ph == PH_LAND, Q.t);
+    char buf[32];
+    arena_stadium(Q.cam * PPM, Q.ph >= PH_FLIGHT, Q.t);
     gfx_fill_rect(0, ARENA_GROUND_TOP, LCD_W, LCD_H - ARENA_GROUND_TOP, C_GRASS);
 
-    /* cage + circle, distance lines every 10 m */
+    /* the circle, the cage, distance lines */
     const float xc = sx_of(0.0f);
-    gfx_fill_rect((int)xc - 26, (int)GROUND_Y - 3, 52, 9, RGB(150, 150, 155));
-    for (int k = -2; k <= 2; k += 4) {
-        gfx_fill_rect((int)xc - 34 + (k + 2) * 17, (int)GROUND_Y - 110, 2, 110, RGB(90, 90, 100));
+    gfx_fill_ellipse(xc, GROUND_Y + 2, 34, 7, RGB(150, 150, 155));
+    gfx_fill_ellipse(xc, GROUND_Y + 2, 30, 5, RGB(120, 120, 128));
+    for (int k = -1; k <= 1; k += 2) {
+        gfx_fill_rect((int)(xc + k * 44) - 1, (int)GROUND_Y - 120, 3, 122, RGB(90, 90, 100));
     }
+    gfx_fill_rect_alpha((int)xc - 44, (int)GROUND_Y - 120, 88, 120, RGB(200, 200, 210), 25);
     for (int m = 10; m <= 80; m += 10) {
         const float x = sx_of((float)m);
         if (x < -30 || x > LCD_W + 30) {
@@ -241,63 +285,104 @@ static void render(void)
         gfx_text((int)x + 4, 446, buf, 2, C_WHITE);
     }
 
-    /* athlete: arms out, swapping front/back with the spin */
+    for (int i = 0; i < 12; i++) {
+        if (Q.dust[i].life > 0.0f) {
+            gfx_fill_circle_alpha(xc + Q.dust[i].x, Q.dust[i].y, 3.0f + (0.5f - Q.dust[i].life) * 10.0f,
+                                  RGB(200, 190, 160), (uint8_t)(Q.dust[i].life * 300.0f));
+        }
+    }
+
+    /* the thrower: spinning = arms out and swapping as he turns, low crouch */
     stick_pose_t p;
     stick_pose_stand(&p);
-    bool holding = Q.ph == PH_READY || Q.ph == PH_SPIN;
-    if (Q.ph == PH_SPIN) {
-        const float c = cosf(Q.heading * 0.0174533f);
+    const bool spinning = Q.ph == PH_SPIN || Q.ph == PH_PUNCH || Q.ph == PH_READY;
+    const float c = cosf(Q.angle), sn = sinf(Q.angle);
+    if (spinning) {
         p.sh[1] = 1.57f * c;
         p.sh[0] = -1.57f * c;
         p.elb[0] = p.elb[1] = 0.0f;
-        p.knee[0] = p.knee[1] = 0.4f;
-        p.hip_dy = 4.0f;
+        p.hip[0] = 0.25f * sn;
+        p.hip[1] = -0.25f * sn;
+        p.knee[0] = p.knee[1] = 0.5f;
+        p.hip_dy = 6.0f;
+        p.lean = 0.1f;
+    } else if (Q.ph == PH_RELEASE) {
+        /* unwind: the throwing arm sweeps from behind to high in front */
+        const float k = fminf(1.0f, Q.t / 0.35f);
+        p.sh[1] = -1.8f + 3.6f * k;
+        p.sh[0] = 1.0f - 1.8f * k;
+        p.lean = 0.35f * k;
+        p.hip[1] = 0.4f * k;
+        p.knee[1] = 0.3f;
     } else if (Q.ph == PH_FLIGHT || (Q.ph == PH_LAND && !Q.foul)) {
-        p.sh[1] = 1.7f;
-        p.sh[0] = -1.2f;
+        p.sh[1] = 1.9f;
+        p.sh[0] = -1.0f;
         p.lean = 0.3f;
+        p.hip[1] = 0.4f;
     } else if (Q.ph == PH_DONE && attempts_best(&Q.att) >= 0.0f) {
         stick_pose_victory(&p, Q.t);
     }
     const float ax = sx_of(0.0f);
-    stick_shadow(ax, GROUND_Y, 1.0f);
-    stick_draw(ax, GROUND_Y, 1.0f, &p, C_YELLOW, C_WHITE);
+    const float bob = spinning ? fabsf(sn) * 3.0f * Q.spin : 0.0f;
 
+    /* the disc's path: a wide flat orbit around him, brighter the faster he spins */
     const uint16_t disc = RGB(230, 200, 60);
-    if (holding) {
-        float hx, hy;
-        stick_hand(ax, GROUND_Y, 1.0f, &p, 1, &hx, &hy);
-        gfx_fill_ellipse(hx, hy, 7, 3, disc);
+    float hx, hy;
+    stick_hand(ax, GROUND_Y + bob, 1.0f, &p, 1, &hx, &hy);
+    const float ox = ax + sn * 52.0f, oy = GROUND_Y - 52.0f + c * 9.0f;
+    const bool behind = c < 0.0f;
+    if (spinning && Q.spin > 0.15f) {
+        gfx_ring_alpha(ax, GROUND_Y - 52.0f, 52.0f, 2.0f + 3.0f * Q.spin, C_WHITE, (uint8_t)(40 + 120 * Q.spin));
+    }
+    if (spinning && behind) {
+        gfx_line(hx, hy, ox, oy, 2.0f, RGB(255, 230, 200));
+        gfx_fill_ellipse(ox, oy, 8, 3, disc);
+    }
+    stick_shadow(ax, GROUND_Y, 1.0f);
+    stick_draw(ax, GROUND_Y + bob, 1.0f, &p, C_YELLOW, C_WHITE);
+    if (spinning && !behind) {
+        gfx_line(hx, hy, ox, oy, 2.0f, RGB(255, 230, 200));
+        gfx_fill_ellipse(ox, oy, 8, 3, disc);
+    }
+    if (Q.ph == PH_RELEASE) {
+        gfx_fill_ellipse(hx, hy, 8, 3, disc);
     } else if (Q.ph == PH_FLIGHT) {
-        gfx_fill_ellipse(sx_of(Q.bx), GROUND_Y - Q.by * PPM * 3.0f, 7, 3 + 2 * fabsf(sinf(Q.t * 20.0f)), disc);
+        gfx_fill_ellipse(sx_of(Q.bx), GROUND_Y - Q.by * PPM * 3.0f, 8, 2 + 2 * fabsf(sinf(Q.t * 20.0f)), disc);
     } else if ((Q.ph == PH_LAND || Q.ph == PH_DONE) && !Q.foul) {
         const float lx = sx_of(Q.mark);
-        gfx_fill_ellipse(lx, GROUND_Y - 3, 7, 3, disc);
+        gfx_fill_ellipse(lx, GROUND_Y - 3, 8, 3, disc);
         gfx_fill_rect((int)lx - 1, (int)GROUND_Y - 34, 2, 30, C_WHITE);
         gfx_fill_rect((int)lx + 1, (int)GROUND_Y - 34, 14, 9, C_RED);
     }
 
-    if (arena_rows(0, 118)) {
+    /* HUD */
+    if (arena_rows(0, 130)) {
         gfx_text(16, 12, "DISCUS", 3, C_WHITE);
         attempts_draw(&Q.att);
-        if (Q.ph == PH_SPIN) {
-            const float k = arena_clampf(fabsf(Q.rate) / 320.0f, 0.0f, 1.0f);
-            gfx_fill_rect(14, 50, 204, 16, C_DARK);
-            gfx_fill_rect(16, 52, (int)(200 * k), 12, k > 0.7f ? C_GREEN : (k > 0.35f ? C_YELLOW : C_ORANGE));
-            snprintf(buf, sizeof(buf), "%.1f LAPS", fabsf(Q.spin) / 360.0f);
-            gfx_text(16, 74, buf, 2, C_WHITE);
-            snprintf(buf, sizeof(buf), "%.0f S", fmaxf(0.0f, TIME_LIMIT - Q.t));
-            gfx_text(16, 96, buf, 2, Q.t > TIME_LIMIT - 3.0f ? C_RED : C_WHITE);
-        } else if (Q.ph == PH_FLIGHT) {
-            snprintf(buf, sizeof(buf), "%.1f M", Q.bx);
-            gfx_text(16, 56, buf, 3, C_YELLOW);
+        if (Q.ph == PH_SPIN || Q.ph == PH_PUNCH) {
+            draw_meter(16, 48, 200, Q.ph == PH_SPIN ? Q.spin : Q.spin_score, "SPIN", C_GREEN);
+            snprintf(buf, sizeof(buf), "TURN %.1f/%.1f", fminf(Q.turns, TURNS), TURNS);
+            gfx_text(16, 82, buf, 2, C_WHITE);
+        } else if (Q.ph >= PH_RELEASE && Q.ph <= PH_LAND && !Q.foul) {
+            draw_meter(16, 48, 200, Q.spin_score, "SPIN", C_GREEN);
+            draw_meter(16, 80, 200, Q.punch_score, "PUNCH", C_ORANGE);
+            if (Q.ph == PH_FLIGHT) {
+                snprintf(buf, sizeof(buf), "%.1f M", Q.bx);
+                gfx_text(230, 50, buf, 3, C_YELLOW);
+            }
         }
     }
-    if (Q.ph == PH_SPIN) {
-        draw_ring();
+    if (Q.msg && Q.msg_t > 0.0f) {
+        const bool punch = Q.ph == PH_PUNCH;
+        if (!punch || ((int)(Q.t * 10.0f) & 1) == 0) {
+            gfx_text_c(240, 156, Q.msg, punch ? 6 : (Q.ph == PH_SPIN ? 3 : 4), Q.msg_col);
+        }
     }
-    if (Q.msg) {
-        gfx_text_c(240, 150, Q.msg, Q.ph == PH_SPIN ? 2 : 4, Q.msg_col);
+    if (Q.ph == PH_PUNCH) {
+        /* the window running out */
+        const float k = 1.0f - fminf(1.0f, Q.t / PUNCH_WIN);
+        gfx_fill_rect(140, 214, 200, 8, C_DARK);
+        gfx_fill_rect(140, 214, (int)(200 * k), 8, k > 0.3f ? C_GREEN : C_RED);
     }
 }
 
@@ -307,8 +392,9 @@ static float result(void)
 }
 
 const event_def_t ev_discus = {
+    .state = &Q, .state_size = sizeof(Q),
     .name = "DISCUS",
-    .how = {"TILT TO ROLL THE BALL", "AROUND THE RING FAST", "TAP TO THROW WHEN IT", "PASSES THE GREEN ZONE"},
-    .lower_better = false, .unit = "M", .pts_zero = 6.0f, .pts_ref = 52.0f,
+    .how = {"SHAKE AS FAST AS YOU CAN", "TO SPIN UP - ON THE BUZZ", "GIVE IT ONE HARD PUNCH!", "SPIN + PUNCH = DISTANCE"},
+    .lower_better = false, .unit = "M", .pts_zero = 8.0f, .pts_ref = 60.0f,
     .start = start, .update = update, .render = render, .result = result,
 };

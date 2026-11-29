@@ -7,6 +7,7 @@
 #include "motion.h"
 #include "arena.h"
 #include "scores.h"
+#include "rewind.h"
 
 void arena_rival_times(int ev, const float def[3], float out[3])
 {
@@ -400,7 +401,9 @@ void cue_approach(cue_approach_t *a, float remaining, float range, float dt)
 void attempts_add(attempts_t *a, float mark)
 {
     if (a->n < ATTEMPTS) {
+        const float prev = attempts_best(a);
         a->mark[a->n++] = mark;
+        rewind_attempt_done(mark >= 0.0f && mark > prev);   /* keep the best one for the replay */
     }
 }
 

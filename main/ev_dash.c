@@ -20,6 +20,7 @@
 #include "motion.h"
 #include "stickman.h"
 #include "event.h"
+#include "rewind.h"
 #include "arena.h"
 
 static const char *TAG = "track";
@@ -349,6 +350,7 @@ static bool update(float dt, const ev_input_t *in)
 
         if (D.ph == PH_RUN && m->fin < 0.0f && m->d >= D.c->dist) {
             m->fin = D.race_t;
+            rewind_mark_finish();
             D.ph = PH_DONE;
             D.t = 0.0f;
             audio_play(SND_HORN, 0.45f);
@@ -589,6 +591,7 @@ static int place(void)
 }
 
 const event_def_t ev_dash100 = {
+    .state = &D, .state_size = sizeof(D), .replay_secs = 4.0f,
     .name = "100 M DASH",
     .how = {"SHAKE THE BOARD", "AS FAST AS YOU CAN", "STAY STILL ON SET", NULL},
     .lower_better = true, .unit = "S", .pts_zero = 22.0f, .pts_ref = 10.6f,

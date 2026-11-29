@@ -21,6 +21,7 @@
 #include "audio.h"
 #include "motion.h"
 #include "event.h"
+#include "rewind.h"
 #include "arena.h"
 
 static const char *TAG = "cycle";
@@ -427,6 +428,7 @@ static bool update(float dt, const ev_input_t *in)
         }
         if (my_dist() >= DIST) {
             C.fin = C.race_t;
+            rewind_mark_finish();
             C.ph = PH_DONE;
             C.t = 0.0f;
             audio_play(SND_HORN, 0.45f);
@@ -677,6 +679,7 @@ static int place(void)
 }
 
 const event_def_t ev_cycle = {
+    .state = &C, .state_size = sizeof(C), .replay_secs = 6.0f,
     .name = "CYCLING 750 M",
     .how = {"STRAIGHTS: TILT L/R = PEDAL", "START SLOW, KEEP THE RHYTHM", "BENDS: HOLD A TILT TO STEER", "3 LAPS - STAY ON THE LINE"},
     .lower_better = true,

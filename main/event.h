@@ -6,10 +6,11 @@
  */
 
 #include <stdbool.h>
+#include <stddef.h>
 
 typedef enum {
-    EV_100M, EV_CYCLE, EV_SHOTPUT, EV_SKATE, EV_SWIM,
-    EV_DIVING, EV_DISCUS, EV_JAVELIN, EV_ARCHERY, EV_KAYAK,
+    EV_100M, EV_CYCLE, EV_SHOTPUT, EV_DISCUS, EV_SWIM,
+    EV_DIVING, EV_HAMMER, EV_JAVELIN, EV_ARCHERY, EV_KAYAK,
     EV_COUNT
 } event_id_t;
 
@@ -31,6 +32,12 @@ typedef struct {
     void (*render)(void);                             /* called per screen strip */
     float (*result)(void);                            /* performance, < 0 = foul / DNF */
     int (*place)(void);                               /* races: 1 = won; NULL for other events */
+    /* replays (rewind.c): the event's whole state, copied every frame */
+    void *state;
+    size_t state_size;
+    float replay_secs;                                /* races: replay this many final seconds */
+    void (*snapshot)(void *dst);                      /* optional, instead of copying `state` */
+    void (*restore)(const void *src);
 } event_def_t;
 
 /** Registry: NULL entries are events not built yet. */
@@ -46,9 +53,9 @@ extern const event_def_t ev_dash100;
 extern const event_def_t ev_cycle;
 extern const event_def_t ev_shotput;
 extern const event_def_t ev_javelin;
-extern const event_def_t ev_skate;
 extern const event_def_t ev_swim;
 extern const event_def_t ev_diving;
 extern const event_def_t ev_discus;
+extern const event_def_t ev_hammer;
 extern const event_def_t ev_archery;
 extern const event_def_t ev_kayak;

@@ -22,6 +22,7 @@
 #include "storage.h"
 #include "sprites.h"   /* generated from the PNGs in art/ at build time */
 #include "event.h"
+#include "rewind.h"
 
 
 /* ---------- tuning ---------- */
@@ -855,6 +856,7 @@ static void update(float dt)
         {
             if (G.me.fin < 0.0f && G.me.d + BOW >= RACE_LEN) {
                 G.me.fin = G.race_t;
+                rewind_mark_finish();
                 if (!G.winner) G.winner = 1;
             }
             if (G.cpu.fin < 0.0f && G.cpu.d + BOW >= RACE_LEN) {
@@ -1420,7 +1422,28 @@ static int kayak_place(void)
     return G.winner == 1 ? 1 : 2;
 }
 
+/* replays: G plus the particle / ring pools; the save data is never rolled back */
+#define KAYAK_SNAP (sizeof(G) + sizeof(s_part) + sizeof(s_ring))
+static void kayak_snapshot(void *dst)
+{
+    uint8_t *p = dst;
+    memcpy(p, &G, sizeof(G));
+    memcpy(p + sizeof(G), s_part, sizeof(s_part));
+    memcpy(p + sizeof(G) + sizeof(s_part), s_ring, sizeof(s_ring));
+}
+
+static void kayak_restore(const void *src)
+{
+    const uint8_t *p = src;
+    const save_data_t keep = G.save;
+    memcpy(&G, p, sizeof(G));
+    G.save = keep;
+    memcpy(s_part, p + sizeof(G), sizeof(s_part));
+    memcpy(s_ring, p + sizeof(G) + sizeof(s_part), sizeof(s_ring));
+}
+
 const event_def_t ev_kayak = {
+    .state_size = KAYAK_SNAP, .replay_secs = 6.0f, .snapshot = kayak_snapshot, .restore = kayak_restore,
     .name = "KAYAK 200 M",
     .how = {"TILT LEFT + RIGHT", "IN RHYTHM TO PADDLE", "LEAN IN DEEPER", "AS THE RACE GOES ON"},
     .lower_better = true,

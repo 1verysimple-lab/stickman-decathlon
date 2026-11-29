@@ -22,6 +22,7 @@
 #include "stickman.h"
 #include "event.h"
 #include "arena.h"
+#include "rewind.h"
 #include "replay.h"
 
 static const char *TAG = "diving";
@@ -348,6 +349,7 @@ static bool update(float dt, const ev_input_t *in)
         if (V.t > 2.2f || (V.t > 0.8f && in->tap)) {
             V.dive_score[V.dive] = V.score;
             V.dive++;
+            rewind_attempt_done(V.score > V.best);
             if (V.score > V.best) {
                 V.best = V.score;
             }
@@ -501,6 +503,7 @@ static float result(void)
 }
 
 const event_def_t ev_diving = {
+    .state = &V, .state_size = sizeof(V),
     .name = "HIGH DIVING",
     .how = {"TILT TO ROLL THE BALL", "HOLD IT IN A CIRCLE", "FOR THAT TRICK, THEN", "END IN THE ENTRY RING"},
     .lower_better = false,

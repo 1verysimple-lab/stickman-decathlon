@@ -15,6 +15,7 @@
 #include "audio.h"
 #include "motion.h"
 #include "event.h"
+#include "rewind.h"
 #include "arena.h"
 
 static const char *TAG = "swim";
@@ -124,6 +125,7 @@ static bool update(float dt, const ev_input_t *in)
             }
             if (d >= DIST) {
                 W.fin = W.race_t;
+                rewind_mark_finish();
                 W.ph = PH_DONE;
                 W.t = 0.0f;
                 audio_play(SND_HORN, 0.45f);
@@ -270,6 +272,7 @@ static int place(void)
 }
 
 const event_def_t ev_swim = {
+    .state = &W, .state_size = sizeof(W), .replay_secs = 6.0f,
     .name = "SWIM 200 M",
     .how = {"TILT TO SWIM THE BALL", "AROUND THE POOL", "WALLS SLOW YOU DOWN", "8 LAPS - EITHER WAY"},
     .lower_better = true,

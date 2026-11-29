@@ -378,6 +378,7 @@ static float result(void)
 }
 
 const event_def_t ev_archery = {
+    .state = &A, .state_size = sizeof(A), .replay_secs = 5.0f,
     .name = "ARCHERY",
     .how = {"TILT L/R + FWD/BACK", "TO STEADY THE SCOPE", "AIM INTO THE WIND", "TAP TO SHOOT - 6 ARROWS"},
     .lower_better = false,

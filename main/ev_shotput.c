@@ -311,6 +311,7 @@ static float result(void)
 }
 
 const event_def_t ev_shotput = {
+    .state = &S, .state_size = sizeof(S),
     .name = "SHOT PUT",
     .how = {"TILT TO AIM ~40 DEG", "THEN ONE HARD PUSH", "FORWARD WITH THE BOARD", NULL},
     .lower_better = false,
