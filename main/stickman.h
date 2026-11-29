@@ -17,6 +17,11 @@ typedef struct {
 /** Draw facing right with feet on y_feet. Height ~ 95 px at scale 1. */
 void stick_draw(float x, float y_feet, float scale, const stick_pose_t *p, uint16_t body, uint16_t head);
 
+/** Same figure drawn around its hip at (hx, hy), rotated by `rot` radians
+ *  (negative = head goes forward, i.e. a forward somersault; pi = upside down).
+ *  For dives, flips and replays. */
+void stick_draw_rot(float hx, float hy, float scale, const stick_pose_t *p, float rot, uint16_t body, uint16_t head);
+
 /** Where a hand ends up for this pose (side 0 = far, 1 = near) — for holding things. */
 void stick_hand(float x, float y_feet, float scale, const stick_pose_t *p, int side, float *hx, float *hy);
 

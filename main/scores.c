@@ -36,12 +36,17 @@ void scores_init(void)
     nvs_get_u8(h, "ver", &ver);
     nvs_close(h);
 
-    /* v2: event 9 changed from pole vault (metres) to archery (points). */
-    if (ver < 2) {
-        memset(&s_tab[EV_ARCHERY], 0, sizeof(score_table_t));
-        save(EV_ARCHERY);
+    /* v2: event 9 changed from pole vault (metres) to archery (points).
+     * v3: event 6 changed from 110 m hurdles (seconds) to high diving (points). */
+    if (ver < 3) {
+        if (ver < 2) {
+            memset(&s_tab[EV_ARCHERY], 0, sizeof(score_table_t));
+            save(EV_ARCHERY);
+        }
+        memset(&s_tab[EV_DIVING], 0, sizeof(score_table_t));
+        save(EV_DIVING);
         if (nvs_open("deca", NVS_READWRITE, &h) == ESP_OK) {
-            nvs_set_u8(h, "ver", 2);
+            nvs_set_u8(h, "ver", 3);
             nvs_commit(h);
             nvs_close(h);
         }

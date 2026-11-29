@@ -23,22 +23,25 @@ static void seg(float x0, float y0, float x1, float y1, float w, uint16_t c)
     gfx_fill_circle(x1, y1, w * 0.5f, c);   /* rounded joint */
 }
 
-static void draw_leg(float hx, float hy, float hip, float knee, float s, uint16_t c)
+/* All limb angles are absolute (from straight down), so rotating the whole
+ * figure about the hip is just adding `rot` to each of them. */
+static void draw_leg(float hx, float hy, float hip, float knee, float s, float rot, uint16_t c)
 {
-    float kx, ky, fx, fy;
-    limb_end(hx, hy, hip, THIGH * s, &kx, &ky);
-    limb_end(kx, ky, hip - knee, SHIN * s, &fx, &fy);
+    float kx, ky, fx, fy, tx, ty;
+    limb_end(hx, hy, hip + rot, THIGH * s, &kx, &ky);
+    limb_end(kx, ky, hip - knee + rot, SHIN * s, &fx, &fy);
     seg(hx, hy, kx, ky, LIMB_W * s, c);
     seg(kx, ky, fx, fy, LIMB_W * s, c);
-    /* little foot pointing forward */
-    seg(fx, fy, fx + 6.0f * s * cosf(hip - knee), fy - 6.0f * s * sinf(hip - knee) * 0.2f, LIMB_W * s * 0.9f, c);
+    /* little foot, perpendicular to the shin, pointing forward */
+    limb_end(fx, fy, hip - knee + rot + 1.5708f, 6.0f * s, &tx, &ty);
+    seg(fx, fy, tx, ty, LIMB_W * s * 0.9f, c);
 }
 
-static void draw_arm(float sx, float sy, float sh, float elb, float s, uint16_t c)
+static void draw_arm(float sx, float sy, float sh, float elb, float s, float rot, uint16_t c)
 {
     float ex, ey, hx, hy;
-    limb_end(sx, sy, sh, UPARM * s, &ex, &ey);
-    limb_end(ex, ey, sh + elb, FOREARM * s, &hx, &hy);
+    limb_end(sx, sy, sh + rot, UPARM * s, &ex, &ey);
+    limb_end(ex, ey, sh + elb + rot, FOREARM * s, &hx, &hy);
     seg(sx, sy, ex, ey, LIMB_W * s * 0.9f, c);
     seg(ex, ey, hx, hy, LIMB_W * s * 0.9f, c);
 }
@@ -56,24 +59,28 @@ void stick_shadow(float x, float y_feet, float scale)
     gfx_fill_circle_alpha(x, y_feet + 2.0f * scale, 14.0f * scale, RGB(0, 0, 0), 70);
 }
 
-void stick_draw(float x, float y_feet, float s, const stick_pose_t *p, uint16_t body, uint16_t head)
+void stick_draw_rot(float hx, float hy, float s, const stick_pose_t *p, float rot, uint16_t body, uint16_t head)
 {
-    const float hx = x;
-    const float hy = y_feet - (THIGH + SHIN) * s * 0.96f + p->hip_dy * s;
     float shx, shy;
-    limb_end(hx, hy, 3.14159265f - p->lean, TORSO * s, &shx, &shy);   /* torso goes up */
+    const float torso = 3.14159265f - p->lean + rot;   /* torso goes up */
+    limb_end(hx, hy, torso, TORSO * s, &shx, &shy);
     const uint16_t far = darker(body);
 
-    draw_leg(hx, hy, p->hip[0], p->knee[0], s, far);
-    draw_arm(shx, shy, p->sh[0], p->elb[0], s, far);
+    draw_leg(hx, hy, p->hip[0], p->knee[0], s, rot, far);
+    draw_arm(shx, shy, p->sh[0], p->elb[0], s, rot, far);
 
     seg(hx, hy, shx, shy, LIMB_W * s * 1.15f, body);
     float headx, heady;
-    limb_end(shx, shy, 3.14159265f - p->lean, (HEAD_R + 3.0f) * s, &headx, &heady);
+    limb_end(shx, shy, torso, (HEAD_R + 3.0f) * s, &headx, &heady);
     gfx_fill_circle(headx, heady, HEAD_R * s, head);
 
-    draw_leg(hx, hy, p->hip[1], p->knee[1], s, body);
-    draw_arm(shx, shy, p->sh[1], p->elb[1], s, body);
+    draw_leg(hx, hy, p->hip[1], p->knee[1], s, rot, body);
+    draw_arm(shx, shy, p->sh[1], p->elb[1], s, rot, body);
+}
+
+void stick_draw(float x, float y_feet, float s, const stick_pose_t *p, uint16_t body, uint16_t head)
+{
+    stick_draw_rot(x, y_feet - (THIGH + SHIN) * s * 0.96f + p->hip_dy * s, s, p, 0.0f, body, head);
 }
 
 void stick_hand(float x, float y_feet, float s, const stick_pose_t *p, int side, float *hx, float *hy)

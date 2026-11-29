@@ -45,10 +45,8 @@ static const run_cfg_t CFG_400 = {
     .title = "400 M", .dist = 400.0f, .vtop = 10.0f, .rate_k = 10.0f, .ppm = 20.0f, .mark_every = 50,
     .stamina = true, .tilt_run = true, .rival_t = {52.0f, 56.0f, 61.0f},
 };
-static const run_cfg_t CFG_HURDLES = {
-    .title = "110 M H", .dist = 110.0f, .vtop = 10.8f, .rate_k = 10.0f, .ppm = 26.0f, .mark_every = 10,
-    .tilt_run = true, .hurdles = 10, .hurdle0 = 13.72f, .hurdle_gap = 9.14f, .rival_t = {14.6f, 15.8f, 17.2f},
-};
+/* (110 m hurdles was replaced by high diving; the engine still supports
+ *  .hurdles / .hurdle0 / .hurdle_gap if a hurdles race comes back.) */
 
 #define CAM_X     150.0f
 #define NRIVAL    3
@@ -178,7 +176,6 @@ static void start_with(const run_cfg_t *c)
 
 static void start_100(void) { start_with(&CFG_100); }
 static void start_400(void) { start_with(&CFG_400); }
-static void start_hurdles(void) { start_with(&CFG_HURDLES); }
 
 static void advance_anim(runner_t *r, float dt)
 {
@@ -592,11 +589,4 @@ const event_def_t ev_run400 = {
     .how = {"TILT LEFT + RIGHT", "IN RHYTHM TO RUN", "WATCH YOUR ENERGY -", "SPRINT EARLY = FADE!"},
     .lower_better = true, .unit = "S", .pts_zero = 100.0f, .pts_ref = 50.0f,
     .start = start_400, .update = update, .render = render, .result = result,
-};
-
-const event_def_t ev_hurdles = {
-    .name = "110 M HURDLES",
-    .how = {"TILT LEFT + RIGHT", "IN RHYTHM TO RUN", "FLICK THE BOARD UP", "TO HOP EACH HURDLE"},
-    .lower_better = true, .unit = "S", .pts_zero = 30.0f, .pts_ref = 14.0f,
-    .start = start_hurdles, .update = update, .render = render, .result = result,
 };

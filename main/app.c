@@ -49,7 +49,7 @@ typedef enum { SC_MENU, SC_EVENTS, SC_INTRO, SC_PLAY, SC_RESULT, SC_SUMMARY, SC_
 
 static const char *s_ev_names[EV_COUNT] = {
     "100 M DASH", "LONG JUMP", "SHOT PUT", "HIGH JUMP", "400 M",
-    "110 M HURDLES", "DISCUS", "JAVELIN", "ARCHERY", "KAYAK 200 M",
+    "HIGH DIVING", "DISCUS", "JAVELIN", "ARCHERY", "KAYAK 200 M",
 };
 
 static struct {
