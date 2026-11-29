@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 #include "esp_err.h"
 
 #define LCD_W 480
@@ -17,6 +18,20 @@ int board_revision(void);
 void board_lcd_draw(int y0, int y1, const void *pixels);
 
 bool board_imu_ok(void);
+
+/** One IMU sample: acceleration in g (+-8 g), angular rate in deg/s (+-2000). */
+typedef struct {
+    float ax, ay, az;
+    float gx, gy, gz;
+    int64_t t_us;
+} imu_sample_t;
+
+/** Called from the 200 Hz IMU task (second core) for every new sample. Keep it short. */
+typedef void (*board_imu_cb_t)(const imu_sample_t *s, float dt);
+void board_imu_set_callback(board_imu_cb_t cb);
+
+/** Latest cached IMU sample. Returns false if the IMU is unavailable. */
+bool board_imu_sample(imu_sample_t *out);
 
 /** Latest acceleration in g. Returns false if the IMU is unavailable. */
 bool board_imu_read(float *ax, float *ay, float *az);

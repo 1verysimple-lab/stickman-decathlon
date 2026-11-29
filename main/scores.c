@@ -1,0 +1,96 @@
+#include <stdio.h>
+#include <string.h>
+#include "esp_log.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+#include "scores.h"
+
+static const char *TAG = "scores";
+static score_table_t s_tab[EV_COUNT + 1];   /* last one = decathlon totals */
+
+static void key_for(int ev, char *k)
+{
+    snprintf(k, 8, "hs%d", ev);
+}
+
+void scores_init(void)
+{
+    /* nvs_flash_init() is done by storage_init(); calling again is harmless. */
+    nvs_flash_init();
+    nvs_handle_t h;
+    if (nvs_open("deca", NVS_READONLY, &h) != ESP_OK) {
+        return;
+    }
+    for (int i = 0; i <= EV_COUNT; i++) {
+        char k[8];
+        key_for(i, k);
+        size_t len = sizeof(score_table_t);
+        if (nvs_get_blob(h, k, &s_tab[i], &len) != ESP_OK || len != sizeof(score_table_t) ||
+                s_tab[i].n > SCORES_TOP) {
+            memset(&s_tab[i], 0, sizeof(score_table_t));
+        }
+    }
+    nvs_close(h);
+}
+
+static void save(int ev)
+{
+    nvs_handle_t h;
+    if (nvs_open("deca", NVS_READWRITE, &h) != ESP_OK) {
+        ESP_LOGE(TAG, "nvs open failed");
+        return;
+    }
+    char k[8];
+    key_for(ev, k);
+    nvs_set_blob(h, k, &s_tab[ev], sizeof(score_table_t));
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+const score_table_t *scores_get(int ev)
+{
+    return &s_tab[ev];
+}
+
+int scores_submit(int ev, float perf, int pts, const char *name)
+{
+    if (ev < 0 || ev > EV_COUNT || perf < 0.0f) {
+        return -1;
+    }
+    score_table_t *t = &s_tab[ev];
+    /* Events rank by raw performance in their own direction (points cap out);
+     * decathlon totals rank by points. */
+    const event_def_t *def = ev < EV_COUNT ? g_events[ev] : NULL;
+    int rank = t->n;
+    for (int i = 0; i < t->n; i++) {
+        const bool better = def ? (def->lower_better ? perf < t->e[i].perf : perf > t->e[i].perf)
+                                : pts > t->e[i].pts;
+        if (better) {
+            rank = i;
+            break;
+        }
+    }
+    if (rank >= SCORES_TOP) {
+        return -1;
+    }
+    int last = t->n < SCORES_TOP ? t->n : SCORES_TOP - 1;
+    for (int i = last; i > rank; i--) {
+        t->e[i] = t->e[i - 1];
+    }
+    t->e[rank].perf = perf;
+    t->e[rank].pts = pts;
+    snprintf(t->e[rank].name, SCORE_NAME_LEN, "%s", name ? name : "YOU");
+    if (t->n < SCORES_TOP) {
+        t->n++;
+    }
+    save(ev);
+    return rank;
+}
+
+void scores_clear_all(void)
+{
+    memset(s_tab, 0, sizeof(s_tab));
+    for (int i = 0; i <= EV_COUNT; i++) {
+        save(i);
+    }
+}

@@ -33,8 +33,8 @@
 #include "storage.h"
 #include "net.h"
 #include "sprites.h"   /* generated from the PNGs in art/ at build time */
+#include "event.h"
 
-static const char *TAG = "kayak";
 
 /* ---------- tuning ---------- */
 #define RACE_LEN      200.0f   /* metres */
@@ -101,19 +101,19 @@ static const char *TAG = "kayak";
 typedef enum { ST_TITLE, ST_SETTINGS, ST_LOBBY, ST_COUNT, ST_RACE, ST_FINISH } state_t;
 
 /* CPU difficulty ladder {tempo, power}, simulated over the 200 m sprint (zones
- * included). Tuned around Blues' PB of 37.5 s: level 10 is just faster. */
+ * included). Tuned around Blues' PB of 33.67 s: level 10 is just faster. */
 #define MAX_LEVEL 10
 static const float s_ladder[MAX_LEVEL][2] = {
-    {1.175f, 0.847f},   /* L1:  ~70.0 s */
-    {1.140f, 0.901f},   /* L2:  ~64.0 s */
-    {1.106f, 0.950f},   /* L3:  ~59.0 s */
-    {1.074f, 0.999f},   /* L4:  ~54.5 s */
-    {1.042f, 1.048f},   /* L5:  ~50.4 s */
-    {1.011f, 1.093f},   /* L6:  ~47.0 s */
-    {0.983f, 1.136f},   /* L7:  ~44.0 s */
-    {0.951f, 1.184f},   /* L8:  ~41.5 s */
-    {0.917f, 1.235f},   /* L9:  ~39.4 s */
-    {0.869f, 1.307f},   /* L10: ~37.0 s */
+    {1.152f, 0.882f},   /* L1:  ~66.0 s */
+    {1.114f, 0.939f},   /* L2:  ~60.0 s */
+    {1.078f, 0.993f},   /* L3:  ~55.0 s */
+    {1.042f, 1.048f},   /* L4:  ~50.4 s */
+    {1.007f, 1.100f},   /* L5:  ~46.5 s */
+    {0.968f, 1.158f},   /* L6:  ~43.0 s */
+    {0.917f, 1.235f},   /* L7:  ~39.4 s */
+    {0.875f, 1.298f},   /* L8:  ~37.2 s */
+    {0.818f, 1.383f},   /* L9:  ~35.0 s */
+    {0.719f, 1.531f},   /* L10: ~32.8 s */
 };
 
 /* Touch buttons on the settings screen (x, y, w, h). */
@@ -257,9 +257,10 @@ static struct {
     float net_tx_t;
     net_peer_t peer;
 
-    /* Touch */
+    /* Touch (fed by the app) */
     bool touching, touch_was, tap;
     int tx, ty;
+    bool done;          /* event finished: hand the result back to the app */
 
     int fps;
 } G;
@@ -1014,23 +1015,7 @@ static void update(float dt)
     bool btn_ai = board_btn_ai_pressed();
     bool btn_boot = board_btn_boot_pressed();
 
-    /* Touch: only polled on menu screens, so racing doesn't pay for the I2C read. */
-    G.tap = false;
-    if (G.st == ST_TITLE || G.st == ST_SETTINGS || G.st == ST_LOBBY || G.st == ST_FINISH) {
-        int x, y;
-        G.touching = board_touch_read(&x, &y);
-        if (G.touching) {
-            G.tx = x;
-            G.ty = y;
-            if (!G.touch_was) {
-                G.tap = true;
-                ESP_LOGI(TAG, "tap at %d,%d", x, y);
-            }
-        }
-        G.touch_was = G.touching;
-    } else {
-        G.touching = G.touch_was = false;
-    }
+    /* Touch is read by the app (app.c) and handed in through ev_kayak.update(). */
 
     switch (G.st) {
     case ST_TITLE: {
@@ -1198,6 +1183,12 @@ static void update(float dt)
             }
         }
 
+        /* Decathlon event: once you're over the line, any tap/button hands the time back. */
+        if (G.st == ST_FINISH && G.me.fin >= 0.0f && G.race_t - G.me.fin > 1.2f &&
+                (G.tap || btn_boot || btn_ai || G.menu_strokes >= 2)) {
+            G.done = true;
+            break;
+        }
         if (G.st == ST_FINISH && G.t > 1.2f) {
             if (btn_boot || tapped(T_MENU_X, T_MENU_Y, T_MENU_W, T_MENU_H)) {
                 enter_title();
@@ -1945,6 +1936,12 @@ static void draw_overlay(void)
         break;
 
     case ST_FINISH: {
+        if (G.me.fin < 0.0f) {
+            /* CPU took it: you still have to cross the line for your time to count. */
+            gfx_text_c(240, 120, "CPU WINS", 4, C_RED);
+            gfx_text_c(240, 160, "KEEP ROWING!", 3, C_YELLOW);
+            break;
+        }
         if (G.t < 0.55f) break;
         gfx_fill_rect_alpha(34, 62, 412, 334, C_PANEL, 236);
         uint16_t top_col = (G.mode == MODE_ENDLESS) ? C_CYAN : (G.winner == 1 ? C_GREEN : C_RED);
@@ -1993,11 +1990,9 @@ static void draw_overlay(void)
             gfx_text_c(240, 286, buf, 2, C_GOLD);
         }
 
-        if (G.t > 2.2f && ((((int)(G.t * 2.5f)) & 1) == 0)) {
-            gfx_text_c(240, 314, "ROW TO RACE AGAIN", 2, C_GREEN);
+        if (G.race_t - G.me.fin > 1.2f && ((((int)(G.t * 2.5f)) & 1) == 0)) {
+            gfx_text_c(240, 330, "TAP TO CONTINUE", 2, C_GREEN);
         }
-        draw_button(T_MENU_X, T_MENU_Y, T_MENU_W, T_MENU_H, "MENU", false, C_GREY);
-        draw_touch_marker();
         break;
     }
     }
@@ -2030,9 +2025,10 @@ static void render(void)
     draw_overlay();
 }
 
-void game_run(void)
+/* ---------- Stickman Decathlon event 10: Kayak Sprint 200 m ---------- */
+
+void kayak_init(void)
 {
-    gfx_init();
     memset(&G, 0, sizeof(G));
     storage_init(&G.save);
 
@@ -2046,32 +2042,62 @@ void game_run(void)
     G.imu_ok = board_imu_ok();
     reset_race();
     G.st = ST_TITLE;
+}
 
-    /* Seed neutral roll & pitch with initial reading. */
+int kayak_get_level(void)
+{
+    return G.level;
+}
+
+void kayak_set_level(int lv)
+{
+    G.level = lv < 1 ? 1 : (lv > MAX_LEVEL ? MAX_LEVEL : lv);
+}
+
+/* Buzz / sound preferences live in the kayak save (from before the decathlon). */
+void kayak_save_prefs(void)
+{
+    G.save.haptics_on = board_haptics_enabled();
+    G.save.audio_on = audio_enabled();
+    storage_save(&G.save);
+}
+
+static void kayak_start(void)
+{
+    G.mode = MODE_SPRINT;
+    G.done = false;
     read_imu(1.0f);
     G.center = G.tilt;
     G.pitch_center = G.pitch;
-
-    int64_t last = esp_timer_get_time();
-    int64_t fps_t = last;
-    int frames = 0;
-    while (1) {
-        int64_t now = esp_timer_get_time();
-        float dt = (now - last) / 1e6f;
-        if (dt > 0.1f) dt = 0.1f;
-        last = now;
-
-        update(dt);
-        gfx_present(render);
-
-        frames++;
-        if (now - fps_t > 2000000) {
-            G.fps = frames / 2;
-            ESP_LOGI(TAG, "fps=%d st=%d mode=%d tilt=%.2f gyro=%.0f me=%.1fm cpu=%.1fm",
-                     G.fps, G.st, G.mode, G.tilt - G.center, G.gyro_roll, G.me.d, G.cpu.d);
-            frames = 0;
-            fps_t = now;
-        }
-        vTaskDelay(1);
-    }
+    start_countdown();
 }
+
+static bool kayak_update(float dt, const ev_input_t *in)
+{
+    G.tap = in->tap;
+    G.tx = in->tx;
+    G.ty = in->ty;
+    update(dt);
+    if (G.done) {
+        audio_set_water_level(0.0f);
+    }
+    return G.done;
+}
+
+static float kayak_result(void)
+{
+    return G.me.fin;
+}
+
+const event_def_t ev_kayak = {
+    .name = "KAYAK 200 M",
+    .how = {"TILT LEFT + RIGHT", "IN RHYTHM TO PADDLE", "LEAN IN DEEPER", "AS THE RACE GOES ON"},
+    .lower_better = true,
+    .unit = "S",
+    .pts_zero = 90.0f,
+    .pts_ref = 34.0f,
+    .start = kayak_start,
+    .update = kayak_update,
+    .render = render,
+    .result = kayak_result,
+};

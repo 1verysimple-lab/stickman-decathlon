@@ -164,13 +164,15 @@ static esp_err_t imu_init(i2c_master_bus_handle_t bus)
             bmi2_get_sensor_config(cfg, 2, s_imu) != BMI2_OK) {
         return ESP_FAIL;
     }
-    cfg[0].cfg.acc.odr = BMI2_ACC_ODR_100HZ;
-    cfg[0].cfg.acc.range = BMI2_ACC_RANGE_2G;
+    /* 200 Hz, +-8 g, +-2000 dps: fast shakes, punches and spins in the decathlon
+     * events exceed the old +-2 g / +-500 dps ranges. */
+    cfg[0].cfg.acc.odr = BMI2_ACC_ODR_200HZ;
+    cfg[0].cfg.acc.range = BMI2_ACC_RANGE_8G;
     cfg[0].cfg.acc.bwp = BMI2_ACC_NORMAL_AVG4;
     cfg[0].cfg.acc.filter_perf = BMI2_PERF_OPT_MODE;
 
-    cfg[1].cfg.gyr.odr = BMI2_GYR_ODR_100HZ;
-    cfg[1].cfg.gyr.range = BMI2_GYR_RANGE_500;
+    cfg[1].cfg.gyr.odr = BMI2_GYR_ODR_200HZ;
+    cfg[1].cfg.gyr.range = BMI2_GYR_RANGE_2000;
     cfg[1].cfg.gyr.bwp = BMI2_GYR_NORMAL_MODE;
     cfg[1].cfg.gyr.noise_perf = BMI2_PERF_OPT_MODE;
     cfg[1].cfg.gyr.filter_perf = BMI2_PERF_OPT_MODE;
@@ -342,6 +344,8 @@ static void motor_init(void)
     esp_timer_create(&ta, &s_motor_timer);
 }
 
+static void imu_task(void *arg);
+
 /* ---------- CST9220 capacitive touch (on-board I2C, 0x5A) ---------- */
 
 static esp_lcd_touch_handle_t s_touch;
@@ -411,6 +415,10 @@ esp_err_t board_init(void)
         ESP_LOGE(TAG, "IMU init failed — buttons still work as paddles");
         s_imu = NULL;
     }
+    if (s_imu) {
+        /* Second core, above the game loop: motion features need every sample. */
+        xTaskCreatePinnedToCore(imu_task, "imu", 4096, NULL, 7, NULL, 1);
+    }
 
     /* The speaker codec sits on the same on-board bus as the IMU. */
     if (!bus) {
@@ -460,23 +468,73 @@ bool board_imu_ok(void)
     return s_imu != NULL;
 }
 
-bool board_imu_read_all(float *ax, float *ay, float *az, float *gx, float *gy, float *gz)
+/* ---------- IMU sampling task: the only reader of the BMI270 ---------- */
+
+#define IMU_PERIOD_MS 5   /* 200 Hz */
+
+static imu_sample_t s_imu_last;
+static bool s_imu_have;
+static portMUX_TYPE s_imu_lock = portMUX_INITIALIZER_UNLOCKED;
+static board_imu_cb_t s_imu_cb;
+
+void board_imu_set_callback(board_imu_cb_t cb)
+{
+    s_imu_cb = cb;
+}
+
+static void imu_task(void *arg)
+{
+    (void)arg;
+    const float acc_scale = 8.0f / 32768.0f;
+    const float gyr_scale = 2000.0f / 32768.0f;
+    TickType_t wake = xTaskGetTickCount();
+    int64_t last_us = esp_timer_get_time();
+    while (1) {
+        struct bmi2_sens_data d = {0};
+        if (bmi2_get_sensor_data(&d, s_imu) == BMI2_OK) {
+            const int64_t now = esp_timer_get_time();
+            const imu_sample_t s = {
+                .ax = d.acc.x * acc_scale, .ay = d.acc.y * acc_scale, .az = d.acc.z * acc_scale,
+                .gx = d.gyr.x * gyr_scale, .gy = d.gyr.y * gyr_scale, .gz = d.gyr.z * gyr_scale,
+                .t_us = now,
+            };
+            portENTER_CRITICAL(&s_imu_lock);
+            s_imu_last = s;
+            s_imu_have = true;
+            portEXIT_CRITICAL(&s_imu_lock);
+            if (s_imu_cb) {
+                s_imu_cb(&s, (now - last_us) / 1e6f);
+            }
+            last_us = now;
+        }
+        vTaskDelayUntil(&wake, pdMS_TO_TICKS(IMU_PERIOD_MS));
+    }
+}
+
+bool board_imu_sample(imu_sample_t *out)
 {
     if (!s_imu) {
         return false;
     }
-    struct bmi2_sens_data d = {0};
-    if (bmi2_get_sensor_data(&d, s_imu) != BMI2_OK) {
+    portENTER_CRITICAL(&s_imu_lock);
+    const bool have = s_imu_have;
+    *out = s_imu_last;
+    portEXIT_CRITICAL(&s_imu_lock);
+    return have;
+}
+
+bool board_imu_read_all(float *ax, float *ay, float *az, float *gx, float *gy, float *gz)
+{
+    imu_sample_t s;
+    if (!board_imu_sample(&s)) {
         return false;
     }
-    const float acc_scale = 2.0f / 32768.0f;
-    const float gyr_scale = 500.0f / 32768.0f;
-    if (ax) *ax = d.acc.x * acc_scale;
-    if (ay) *ay = d.acc.y * acc_scale;
-    if (az) *az = d.acc.z * acc_scale;
-    if (gx) *gx = d.gyr.x * gyr_scale;
-    if (gy) *gy = d.gyr.y * gyr_scale;
-    if (gz) *gz = d.gyr.z * gyr_scale;
+    if (ax) *ax = s.ax;
+    if (ay) *ay = s.ay;
+    if (az) *az = s.az;
+    if (gx) *gx = s.gx;
+    if (gy) *gy = s.gy;
+    if (gz) *gz = s.gz;
     return true;
 }
 

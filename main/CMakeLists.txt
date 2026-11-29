@@ -1,4 +1,4 @@
-idf_component_register(SRCS "main.c" "board.c" "gfx.c" "game.c" "audio.c" "storage.c" "net.c"
+idf_component_register(SRCS "app.c" "ev_dash.c" "scores.c" "events.c" "stickman.c" "motion.c" "main.c" "board.c" "gfx.c" "game.c" "audio.c" "storage.c" "net.c"
                        INCLUDE_DIRS "."
                        EMBED_FILES "../splash.wav" "../horn.wav" "../321row.wav")
 
