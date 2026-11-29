@@ -38,20 +38,21 @@ void scores_init(void)
 
     /* v2: event 9 changed from pole vault (metres) to archery (points).
      * v3: event 6 changed from 110 m hurdles (seconds) to high diving (points).
-     * v4: event 4 changed from high jump (metres) to skateboard (points). */
-    if (ver < 4) {
-        if (ver < 2) {
-            memset(&s_tab[EV_ARCHERY], 0, sizeof(score_table_t));
-            save(EV_ARCHERY);
+     * v4: event 4 changed from high jump (metres) to skateboard (points).
+     * v5: event 5 changed from 400 m to swimming 200 m (different times). */
+    static const struct { uint8_t ver; int ev; } changed[] = {
+        {2, EV_ARCHERY}, {3, EV_DIVING}, {4, EV_SKATE}, {5, EV_SWIM},
+    };
+    const uint8_t latest = 5;
+    if (ver < latest) {
+        for (size_t i = 0; i < sizeof(changed) / sizeof(changed[0]); i++) {
+            if (ver < changed[i].ver) {
+                memset(&s_tab[changed[i].ev], 0, sizeof(score_table_t));
+                save(changed[i].ev);
+            }
         }
-        if (ver < 3) {
-            memset(&s_tab[EV_DIVING], 0, sizeof(score_table_t));
-            save(EV_DIVING);
-        }
-        memset(&s_tab[EV_SKATE], 0, sizeof(score_table_t));
-        save(EV_SKATE);
         if (nvs_open("deca", NVS_READWRITE, &h) == ESP_OK) {
-            nvs_set_u8(h, "ver", 4);
+            nvs_set_u8(h, "ver", latest);
             nvs_commit(h);
             nvs_close(h);
         }

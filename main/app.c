@@ -48,7 +48,7 @@ static const char *TAG = "app";
 typedef enum { SC_MENU, SC_EVENTS, SC_INTRO, SC_PLAY, SC_RESULT, SC_SUMMARY, SC_RECORDS, SC_SETTINGS } scene_t;
 
 static const char *s_ev_names[EV_COUNT] = {
-    "100 M DASH", "LONG JUMP", "SHOT PUT", "SKATEBOARD", "400 M",
+    "100 M DASH", "LONG JUMP", "SHOT PUT", "SKATEBOARD", "SWIM 200 M",
     "HIGH DIVING", "DISCUS", "JAVELIN", "ARCHERY", "KAYAK 200 M",
 };
 

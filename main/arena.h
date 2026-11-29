@@ -71,6 +71,35 @@ float tiltrun_update(tiltrun_t *r, float v, float vtop, float dt);
 /** L/R meter with the next side lit, plus cadence. */
 void tiltrun_meter(const tiltrun_t *r, int x, int y);
 
+/* ---- ring track (swimming, discus): tilt rolls a ball around a circular track ----
+ * The ball is a marble in water: tilt accelerates it, it glides, and hitting
+ * the inner or outer wall bounces it and takes speed off. Progress is counted
+ * in degrees around the centre. */
+#define RING_CX   240.0f
+#define RING_CY   262.0f
+#define RING_RIN  70.0f
+#define RING_ROUT 170.0f
+#define RING_BALL 13.0f
+typedef struct {
+    float x, y, vx, vy;
+    float roll0, pitch0;
+    float deg;          /* signed degrees travelled around the centre */
+    float prev_ang;
+    int wall_hits;
+    float wall_flash;   /* >0 right after a wall hit (for drawing) */
+} ringball_t;
+
+/** Put the ball mid-track at angle `ang_deg` (0 = top, clockwise) and take the current hold as level. */
+void ringball_reset(ringball_t *b, float ang_deg);
+void ringball_update(ringball_t *b, float dt);
+/** Speed around the track, px/s. */
+float ringball_speed(const ringball_t *b);
+/** Angular speed around the centre, deg/s (signed). */
+float ringball_ang_speed(const ringball_t *b);
+/** Pool-style track: deck, water ring, lane lines. */
+void ringball_draw_track(uint16_t water, uint16_t deck);
+void ringball_draw_ball(const ringball_t *b, uint16_t col);
+
 /* ---- action cues: tell the player what to do without looking at the screen ---- */
 typedef enum {
     CUE_FLICK,      /* rising whoop + short-short buzz: jump / hop / push off now */

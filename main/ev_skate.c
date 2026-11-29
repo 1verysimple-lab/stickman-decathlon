@@ -39,9 +39,9 @@ static const char *TAG = "skate";
 #define NTRICK     4
 #define HOLD_T     0.38f
 #define CIRCLE_R   46.0f
-#define RING_CX    240.0f
-#define RING_CY    265.0f
-#define RING_RAD   112.0f
+#define TRK_CX    240.0f
+#define TRK_CY    265.0f
+#define TRK_RAD   112.0f
 #define LAND_R     42.0f
 #define BALL_K     2600.0f
 #define ROLL_SIGN  (-1.0f)      /* same feel as high diving */
@@ -133,8 +133,8 @@ static void msg(const char *m, uint16_t c, float t)
 static void circle_pos(int i, float *x, float *y)
 {
     const float a = (-90.0f + 90.0f * i + 45.0f) * 0.0174533f;
-    *x = RING_CX + cosf(a) * RING_RAD;
-    *y = RING_CY + sinf(a) * RING_RAD;
+    *x = TRK_CX + cosf(a) * TRK_RAD;
+    *y = TRK_CY + sinf(a) * TRK_RAD;
 }
 
 static void new_run(void)
@@ -238,8 +238,8 @@ static void ride(float dt, bool tap)
         K.ph = PH_AIR;
         K.t = 0.0f;
         K.air_t = 0.0f;
-        K.bx = RING_CX;
-        K.by = RING_CY;
+        K.bx = TRK_CX;
+        K.by = TRK_CY;
         K.bvx = K.bvy = 0.0f;
         board_vibrate(60);
     }
@@ -299,7 +299,7 @@ static void air(float dt)
 
     if (K.h <= 0.0f && K.vy < 0.0f) {
         K.h = 0.0f;
-        const float d = sqrtf((K.bx - RING_CX) * (K.bx - RING_CX) + (K.by - RING_CY) * (K.by - RING_CY));
+        const float d = sqrtf((K.bx - TRK_CX) * (K.bx - TRK_CX) + (K.by - TRK_CY) * (K.by - TRK_CY));
         K.score += 2.0f * K.air_t;   /* air time bonus */
         if (K.cur >= 0 && K.prog > 0.15f) {
             K.score = 0.0f;
@@ -498,8 +498,8 @@ static void draw_air_overlay(void)
         gfx_ring_alpha(cx, cy, CIRCLE_R, 3.0f, here ? C_YELLOW : C_WHITE, 220);
         gfx_text_c((int)cx, (int)cy - 7, TRICKS[i].name, TRICKS[i].name[3] ? 1 : 2, here ? C_YELLOW : C_WHITE);
     }
-    gfx_ring_alpha(RING_CX, RING_CY, LAND_R, 3.0f, C_CYAN, 220);
-    gfx_text_c((int)RING_CX, (int)RING_CY - 4, "LAND", 1, C_CYAN);
+    gfx_ring_alpha(TRK_CX, TRK_CY, LAND_R, 3.0f, C_CYAN, 220);
+    gfx_text_c((int)TRK_CX, (int)TRK_CY - 4, "LAND", 1, C_CYAN);
     gfx_fill_circle(K.bx, K.by, 11.0f, C_BLACK);
     gfx_fill_circle(K.bx, K.by, 9.0f, C_GOLD);
 }

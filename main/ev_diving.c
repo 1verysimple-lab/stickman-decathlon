@@ -33,9 +33,9 @@ static const char *TAG = "diving";
 #define NTRICK      5
 #define HOLD_T      0.38f       /* hold in a circle to land the trick */
 #define CIRCLE_R    48.0f
-#define RING_CX     240.0f
-#define RING_CY     262.0f
-#define RING_RAD    125.0f
+#define TRK_CX     240.0f
+#define TRK_CY     262.0f
+#define TRK_RAD    125.0f
 #define ENTRY_R     40.0f
 #define ENTRY_WIN   0.7f        /* entry circle shows for the last 0.7 s */
 #define BALL_K      3600.0f     /* px/s^2 per unit of tilt (sine) */
@@ -90,8 +90,8 @@ static struct {
 static void circle_pos(int i, float *x, float *y)
 {
     const float a = (-90.0f + 72.0f * i) * 0.0174533f;
-    *x = RING_CX + cosf(a) * RING_RAD;
-    *y = RING_CY + sinf(a) * RING_RAD;
+    *x = TRK_CX + cosf(a) * TRK_RAD;
+    *y = TRK_CY + sinf(a) * TRK_RAD;
 }
 
 static void msg(const char *m, uint16_t c, float t)
@@ -105,8 +105,8 @@ static void new_dive(void)
 {
     V.ph = PH_READY;
     V.t = 0.0f;
-    V.bx = RING_CX;
-    V.by = RING_CY;
+    V.bx = TRK_CX;
+    V.by = TRK_CY;
     V.bvx = V.bvy = 0.0f;
     V.h = HEIGHT;
     V.x = 150.0f;
@@ -193,7 +193,7 @@ static void splash(float strength)
 static void enter_water(void)
 {
     /* clean entry: in the ENTRY circle and not mid-trick */
-    const float d = sqrtf((V.bx - RING_CX) * (V.bx - RING_CX) + (V.by - RING_CY) * (V.by - RING_CY));
+    const float d = sqrtf((V.bx - TRK_CX) * (V.bx - TRK_CX) + (V.by - TRK_CY) * (V.by - TRK_CY));
     if (V.cur >= 0 && V.prog > 0.15f) {
         V.smack = true;
         V.entry_bonus = -4.0f;
@@ -235,12 +235,12 @@ static void ball_update(float dt)
     V.bx += V.bvx * dt;
     V.by += V.bvy * dt;
     /* keep it inside the play area (bounce off the rim) */
-    const float dx = V.bx - RING_CX, dy = V.by - RING_CY;
-    const float d = sqrtf(dx * dx + dy * dy), lim = RING_RAD + CIRCLE_R + 20.0f;
+    const float dx = V.bx - TRK_CX, dy = V.by - TRK_CY;
+    const float d = sqrtf(dx * dx + dy * dy), lim = TRK_RAD + CIRCLE_R + 20.0f;
     if (d > lim) {
         const float nx = dx / d, ny = dy / d;
-        V.bx = RING_CX + nx * lim;
-        V.by = RING_CY + ny * lim;
+        V.bx = TRK_CX + nx * lim;
+        V.by = TRK_CY + ny * lim;
         const float vn = V.bvx * nx + V.bvy * ny;
         V.bvx -= 1.6f * vn * nx;
         V.bvy -= 1.6f * vn * ny;
@@ -435,9 +435,9 @@ static void draw_overlay(void)
         gfx_ring_alpha(cx, cy, CIRCLE_R, 3.0f, here ? C_YELLOW : C_WHITE, 220);
         gfx_text_c((int)cx, (int)cy - 7, TRICKS[i].name, 2, here ? C_YELLOW : C_WHITE);
     }
-    gfx_ring_alpha(RING_CX, RING_CY, ENTRY_R, entry ? 4.0f : 1.5f, entry ? C_CYAN : C_WHITE, entry ? 240 : 80);
+    gfx_ring_alpha(TRK_CX, TRK_CY, ENTRY_R, entry ? 4.0f : 1.5f, entry ? C_CYAN : C_WHITE, entry ? 240 : 80);
     if (entry) {
-        gfx_text_c((int)RING_CX, (int)RING_CY - 7, "ENTRY", 2, C_CYAN);
+        gfx_text_c((int)TRK_CX, (int)TRK_CY - 7, "ENTRY", 2, C_CYAN);
     }
     gfx_fill_circle(V.bx, V.by, 11.0f, C_BLACK);
     gfx_fill_circle(V.bx, V.by, 9.0f, C_GOLD);

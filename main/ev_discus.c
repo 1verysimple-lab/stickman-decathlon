@@ -39,6 +39,7 @@ static struct {
     bool foul;
     float last_tick;              /* for the whoosh per half turn */
     bool in_sector;               /* for the "let go now" ding */
+    ringball_t rb;                /* the wind-up: ball around the ring track */
     const char *msg;
     uint16_t msg_col;
 } Q;
@@ -87,7 +88,7 @@ static void release(void)
         foul("OUT OF SECTOR");
         return;
     }
-    float pw = arena_clampf((fabsf(Q.rate) - 150.0f) / 650.0f, 0.0f, 1.0f);
+    float pw = arena_clampf((fabsf(Q.rate) - 60.0f) / 260.0f, 0.0f, 1.0f);   /* ring speed, deg/s */
     pw = powf(pw, 0.85f);
     Q.mark = fmaxf(1.0f, 8.0f + 62.0f * pw * (1.0f - 0.35f * err / SECTOR));
     Q.apex = Q.mark * 0.18f;
@@ -107,7 +108,7 @@ static bool update(float dt, const ev_input_t *in)
     switch (Q.ph) {
     case PH_READY:
         if (Q.t > 1.0f && Q.t - dt <= 1.0f) {
-            motion_spin_zero();
+            ringball_reset(&Q.rb, 180.0f);   /* start at the back, opposite the field */
         }
         if (Q.t > 1.3f) {
             Q.ph = PH_SPIN;
@@ -119,23 +120,26 @@ static bool update(float dt, const ev_input_t *in)
         break;
 
     case PH_SPIN: {
-        Q.spin = motion_spin_deg();
-        Q.rate = motion_spin_rate();
-        Q.heading = fmodf(fabsf(Q.spin), 360.0f);
+        /* Wind-up: roll the ball around the ring with tilt instead of spinning
+         * the board (safer, and you can see what you're doing). */
+        ringball_update(&Q.rb, dt);
+        Q.spin = Q.rb.deg;
+        Q.rate = ringball_ang_speed(&Q.rb);
+        Q.heading = fmodf(180.0f + Q.spin + 3600.0f, 360.0f);   /* 0 = facing the field */
         const float half = floorf(fabsf(Q.spin) / 180.0f);
-        if (half != Q.last_tick && fabsf(Q.rate) > 150.0f) {
+        if (half != Q.last_tick && fabsf(Q.rate) > 60.0f) {
             Q.last_tick = half;
-            audio_tone(180.0f + fabsf(Q.rate) * 0.3f, 120.0f, 50, 0.25f);
+            audio_tone(180.0f + fabsf(Q.rate) * 0.9f, 120.0f, 50, 0.25f);
         }
         /* Eyes-free release: ding each time you swing round to face the field. */
         const bool facing = sector_err() <= SECTOR;
-        if (facing && !Q.in_sector && fabsf(Q.spin) >= 300.0f) {
+        if (facing && !Q.in_sector && fabsf(Q.spin) >= 360.0f) {
             cue(CUE_RELEASE);
         }
         Q.in_sector = facing;
         if (in->tap || in->btn_ai || in->btn_boot) {
-            if (fabsf(Q.spin) < 300.0f) {
-                foul("SPIN FIRST!");
+            if (fabsf(Q.spin) < 360.0f) {
+                foul("ONE LAP FIRST!");
             } else {
                 release();
             }
@@ -195,20 +199,24 @@ static bool update(float dt, const ev_input_t *in)
     return false;
 }
 
-/* Top-down dial: throwing sector + an arrow showing where you face. */
-static void draw_dial(int cx, int cy, int r)
+/* Wind-up ring: concrete track, the release sector (green, at the top, facing
+ * the field) and the ball. */
+static void draw_ring(void)
 {
-    gfx_fill_circle(cx, cy, r + 4, C_DARK);
-    gfx_fill_circle(cx, cy, r, RGB(40, 70, 50));
-    /* sector wedge (front = straight up on the dial) */
-    const float a0 = -SECTOR * 0.0174533f, a1 = SECTOR * 0.0174533f;
-    const float xs[4] = {cx, cx + sinf(a0) * r, cx, cx + sinf(a1) * r};
-    const float ys[4] = {cy, cy - cosf(a0) * r, cy - r, cy - cosf(a1) * r};
-    gfx_fill_quad(xs, ys, RGB(60, 150, 80));
-    const float a = Q.heading * 0.0174533f;
-    const bool good = sector_err() <= SECTOR;
-    gfx_line(cx, cy, cx + sinf(a) * (r - 6), cy - cosf(a) * (r - 6), 4.0f, good ? C_GREEN : C_RED);
-    gfx_fill_circle(cx, cy, 6, C_YELLOW);
+    ringball_draw_track(RGB(120, 124, 132), RGB(70, 74, 84));
+    const int segs = 8;
+    for (int i = 0; i < segs; i++) {
+        const float a0 = (-SECTOR + 2.0f * SECTOR * i / segs) * 0.0174533f;
+        const float a1 = (-SECTOR + 2.0f * SECTOR * (i + 1) / segs) * 0.0174533f;
+        const float xs[4] = {RING_CX + sinf(a0) * RING_RIN, RING_CX + sinf(a0) * RING_ROUT,
+                             RING_CX + sinf(a1) * RING_ROUT, RING_CX + sinf(a1) * RING_RIN};
+        const float ys[4] = {RING_CY - cosf(a0) * RING_RIN, RING_CY - cosf(a0) * RING_ROUT,
+                             RING_CY - cosf(a1) * RING_ROUT, RING_CY - cosf(a1) * RING_RIN};
+        gfx_fill_quad(xs, ys, RGB(60, 150, 80));
+    }
+    gfx_text_c((int)RING_CX, (int)(RING_CY - RING_ROUT - 2), "THROW", 1, C_WHITE);
+    const bool good = sector_err() <= SECTOR && fabsf(Q.spin) >= 360.0f;
+    ringball_draw_ball(&Q.rb, good ? C_GREEN : RGB(230, 200, 60));
 }
 
 static void render(void)
@@ -273,10 +281,10 @@ static void render(void)
         gfx_text(16, 12, "DISCUS", 3, C_WHITE);
         attempts_draw(&Q.att);
         if (Q.ph == PH_SPIN) {
-            const float k = arena_clampf(fabsf(Q.rate) / 800.0f, 0.0f, 1.0f);
+            const float k = arena_clampf(fabsf(Q.rate) / 320.0f, 0.0f, 1.0f);
             gfx_fill_rect(14, 50, 204, 16, C_DARK);
             gfx_fill_rect(16, 52, (int)(200 * k), 12, k > 0.7f ? C_GREEN : (k > 0.35f ? C_YELLOW : C_ORANGE));
-            snprintf(buf, sizeof(buf), "%.1f TURNS", fabsf(Q.spin) / 360.0f);
+            snprintf(buf, sizeof(buf), "%.1f LAPS", fabsf(Q.spin) / 360.0f);
             gfx_text(16, 74, buf, 2, C_WHITE);
             snprintf(buf, sizeof(buf), "%.0f S", fmaxf(0.0f, TIME_LIMIT - Q.t));
             gfx_text(16, 96, buf, 2, Q.t > TIME_LIMIT - 3.0f ? C_RED : C_WHITE);
@@ -286,7 +294,7 @@ static void render(void)
         }
     }
     if (Q.ph == PH_SPIN) {
-        draw_dial(400, 310, 56);
+        draw_ring();
     }
     if (Q.msg) {
         gfx_text_c(240, 150, Q.msg, Q.ph == PH_SPIN ? 2 : 4, Q.msg_col);
@@ -300,7 +308,7 @@ static float result(void)
 
 const event_def_t ev_discus = {
     .name = "DISCUS",
-    .how = {"SPIN AROUND FAST", "OR TURN THE BOARD", "TAP TO LET GO WHEN", "THE ARROW IS GREEN"},
+    .how = {"TILT TO ROLL THE BALL", "AROUND THE RING FAST", "TAP TO THROW WHEN IT", "PASSES THE GREEN ZONE"},
     .lower_better = false, .unit = "M", .pts_zero = 6.0f, .pts_ref = 52.0f,
     .start = start, .update = update, .render = render, .result = result,
 };

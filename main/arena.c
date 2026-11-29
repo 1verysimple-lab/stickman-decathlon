@@ -160,6 +160,109 @@ void tiltrun_meter(const tiltrun_t *r, int x, int y)
     gfx_text(x + w + 10, y - 1, buf, 2, r->steady > 0.7f ? C_GREEN : C_WHITE);
 }
 
+/* ---------- ring track ---------- */
+
+#define RB_K       2200.0f     /* px/s^2 per unit of tilt */
+#define RB_DRAG    0.9f        /* water: you glide, so plan your turns */
+#define RB_ROLL    (-1.0f)     /* same left/right as diving / skateboard */
+#define RB_PITCH   1.0f
+
+void ringball_reset(ringball_t *b, float ang_deg)
+{
+    memset(b, 0, sizeof(*b));
+    const float a = ang_deg * 0.0174533f, r = 0.5f * (RING_RIN + RING_ROUT);
+    b->x = RING_CX + sinf(a) * r;
+    b->y = RING_CY - cosf(a) * r;
+    b->prev_ang = atan2f(b->x - RING_CX, -(b->y - RING_CY));
+    b->roll0 = motion_roll();
+    b->pitch0 = motion_pitch();
+}
+
+void ringball_update(ringball_t *b, float dt)
+{
+    const float ax = RB_ROLL * RB_K * (motion_roll() - b->roll0);
+    const float ay = RB_PITCH * RB_K * (motion_pitch() - b->pitch0);
+    const float fr = expf(-dt * RB_DRAG);
+    b->vx = (b->vx + ax * dt) * fr;
+    b->vy = (b->vy + ay * dt) * fr;
+    b->x += b->vx * dt;
+    b->y += b->vy * dt;
+    if (b->wall_flash > 0.0f) {
+        b->wall_flash -= dt;
+    }
+
+    /* walls: bounce the radial part, and lose speed along the track */
+    const float dx = b->x - RING_CX, dy = b->y - RING_CY;
+    const float r = sqrtf(dx * dx + dy * dy);
+    const float rmin = RING_RIN + RING_BALL, rmax = RING_ROUT - RING_BALL;
+    if (r > 0.1f && (r < rmin || r > rmax)) {
+        const float nx = dx / r, ny = dy / r;
+        const float rr = r < rmin ? rmin : rmax;
+        b->x = RING_CX + nx * rr;
+        b->y = RING_CY + ny * rr;
+        const float vn = b->vx * nx + b->vy * ny;
+        const float tx = b->vx - vn * nx, ty = b->vy - vn * ny;
+        if (fabsf(vn) > 25.0f) {
+            b->wall_hits++;
+            b->wall_flash = 0.25f;
+            static const uint16_t p[] = {25};
+            board_haptic_pattern(p, 1, 0.7f);
+            audio_tone(240.0f, 160.0f, 50, 0.3f);
+        }
+        b->vx = tx * 0.6f - vn * 0.3f * nx;
+        b->vy = ty * 0.6f - vn * 0.3f * ny;
+    }
+
+    /* progress around the centre (0 = top, clockwise positive) */
+    const float ang = atan2f(b->x - RING_CX, -(b->y - RING_CY));
+    float d = ang - b->prev_ang;
+    if (d > 3.14159f) {
+        d -= 6.28318f;
+    } else if (d < -3.14159f) {
+        d += 6.28318f;
+    }
+    b->deg += d * 57.2958f;
+    b->prev_ang = ang;
+}
+
+float ringball_speed(const ringball_t *b)
+{
+    return sqrtf(b->vx * b->vx + b->vy * b->vy);
+}
+
+float ringball_ang_speed(const ringball_t *b)
+{
+    const float dx = b->x - RING_CX, dy = b->y - RING_CY;
+    const float r2 = dx * dx + dy * dy;
+    if (r2 < 1.0f) {
+        return 0.0f;
+    }
+    /* clockwise on screen (y down): cross(r, v) / r^2 */
+    return (dx * b->vy - dy * b->vx) / r2 * 57.2958f;
+}
+
+void ringball_draw_track(uint16_t water, uint16_t deck)
+{
+    gfx_fill_circle(RING_CX, RING_CY, RING_ROUT + 10.0f, deck);
+    gfx_fill_circle(RING_CX, RING_CY, RING_ROUT, water);
+    gfx_fill_circle(RING_CX, RING_CY, RING_RIN, deck);
+    /* lane ropes */
+    const float rm = 0.5f * (RING_RIN + RING_ROUT);
+    gfx_ring_alpha(RING_CX, RING_CY, rm - 25.0f, 2.0f, C_WHITE, 70);
+    gfx_ring_alpha(RING_CX, RING_CY, rm + 25.0f, 2.0f, C_WHITE, 70);
+    /* start / finish line at the top */
+    gfx_fill_rect((int)RING_CX - 2, (int)(RING_CY - RING_ROUT), 4, (int)(RING_ROUT - RING_RIN), C_WHITE);
+}
+
+void ringball_draw_ball(const ringball_t *b, uint16_t col)
+{
+    if (b->wall_flash > 0.0f) {
+        gfx_ring_alpha(b->x, b->y, RING_BALL + 8.0f, 3.0f, C_WHITE, 180);
+    }
+    gfx_fill_circle(b->x, b->y, RING_BALL + 2.0f, C_BLACK);
+    gfx_fill_circle(b->x, b->y, RING_BALL, col);
+}
+
 /* ---------- action cues ---------- */
 
 #define NQ 8
