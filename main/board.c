@@ -225,13 +225,16 @@ static esp_err_t lcd_init(int sclk, int rst)
 #define MOTOR_DUTY_MAX 1023          /* 10-bit */
 #define HAPTIC_TICK_MS 5
 
-typedef enum { ENV_FLAT, ENV_PULL, ENV_RUMBLE } env_kind_t;
+typedef enum { ENV_FLAT, ENV_PULL, ENV_RUMBLE, ENV_PATTERN } env_kind_t;
+#define PATTERN_MAX 8
 static struct {
     env_kind_t kind;
     int64_t t0_us;
     int dur_ms;
     float strength;
     bool active;
+    uint16_t seg[PATTERN_MAX];   /* ENV_PATTERN: on, off, on, off ... (ms) */
+    int nseg;
 } s_env;
 static portMUX_TYPE s_env_lock = portMUX_INITIALIZER_UNLOCKED;
 
@@ -251,6 +254,17 @@ static void haptic_tick(void *arg)
     const env_kind_t kind = s_env.kind;
     const float t = (esp_timer_get_time() - s_env.t0_us) / 1000.0f;   /* ms */
     const float dur = (float)s_env.dur_ms, k = s_env.strength;
+    bool pat_on = false;
+    if (kind == ENV_PATTERN) {
+        float acc = 0.0f;
+        for (int i = 0; i < s_env.nseg; i++) {
+            acc += s_env.seg[i];
+            if (t < acc) {
+                pat_on = (i & 1) == 0;
+                break;
+            }
+        }
+    }
     if (active && t >= dur) {
         s_env.active = false;
     }
@@ -278,6 +292,8 @@ static void haptic_tick(void *arg)
         float tex = 0.65f + 0.25f * sinf(2.0f * 3.14159f * 0.025f * t)
                     + 0.10f * sinf(2.0f * 3.14159f * 0.061f * t);
         l = k * env * tex;
+    } else if (kind == ENV_PATTERN) {
+        l = pat_on ? k : 0.0f;
     }
     motor_level(l);
 }
@@ -551,6 +567,25 @@ void board_vibrate(int ms)
 void board_haptic_pull(int ms, float strength)
 {
     haptic_start(ENV_PULL, ms, strength);
+}
+
+void board_haptic_pattern(const uint16_t *ms, int n, float strength)
+{
+    if (!s_motor_timer || !s_haptics_on || n <= 0) {
+        return;
+    }
+    if (n > PATTERN_MAX) {
+        n = PATTERN_MAX;
+    }
+    int total = 0;
+    portENTER_CRITICAL(&s_env_lock);
+    for (int i = 0; i < n; i++) {
+        s_env.seg[i] = ms[i];
+        total += ms[i];
+    }
+    s_env.nseg = n;
+    portEXIT_CRITICAL(&s_env_lock);
+    haptic_start(ENV_PATTERN, total, strength);
 }
 
 void board_haptic_rumble(int ms, float strength)

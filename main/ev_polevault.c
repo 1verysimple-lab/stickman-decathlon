@@ -40,6 +40,8 @@ static struct {
     bool pushed, cleared, noplant;
     float peak;
     float bar_fall;
+    cue_approach_t appr;
+    bool cued, push_cued;
     const char *msg;
     uint16_t msg_col;
 } P;
@@ -59,6 +61,8 @@ static void new_vault(void)
     P.push = 0.25f;
     P.noplant = false;
     P.bar_fall = 0.0f;
+    P.cued = false;
+    P.push_cued = false;
     static char buf[24];
     snprintf(buf, sizeof(buf), "BAR %.2f M", P.bar.bar);
     P.msg = buf;
@@ -118,6 +122,14 @@ static bool update(float dt, const ev_input_t *in)
         if (PLANT_D - P.d < 6.0f) {
             P.msg = "TAP TO PLANT!";
         }
+        {
+            const float cue_d = PLANT_D - 0.25f * P.v;
+            cue_approach(&P.appr, cue_d - P.d, 10.0f, dt);
+            if (!P.cued && P.d >= cue_d) {
+                P.cued = true;
+                cue(CUE_TAP);
+            }
+        }
         if ((in->tap || in->btn_ai) && P.d > PLANT_D - 3.0f) {
             P.plant_d = P.d;
             P.pq = arena_clampf(1.0f - fabsf(P.d - PLANT_D) / 1.6f, 0.3f, 1.0f);
@@ -137,6 +149,10 @@ static bool update(float dt, const ev_input_t *in)
 
     case PH_VAULT: {
         const float u = fminf(1.0f, P.t / VAULT_T);
+        if (!P.push_cued && u >= 0.18f) {
+            P.push_cued = true;
+            cue(CUE_FLICK);
+        }
         /* push-off window while the pole straightens */
         if (!P.pushed && up > 1.5f && u > 0.1f) {   /* ignore leftover run-up shake */
             P.pushed = true;

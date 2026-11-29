@@ -38,6 +38,7 @@ static struct {
     float bx, by, cam;
     bool foul;
     float last_tick;              /* for the whoosh per half turn */
+    bool in_sector;               /* for the "let go now" ding */
     const char *msg;
     uint16_t msg_col;
 } Q;
@@ -126,6 +127,12 @@ static bool update(float dt, const ev_input_t *in)
             Q.last_tick = half;
             audio_tone(180.0f + fabsf(Q.rate) * 0.3f, 120.0f, 50, 0.25f);
         }
+        /* Eyes-free release: ding each time you swing round to face the field. */
+        const bool facing = sector_err() <= SECTOR;
+        if (facing && !Q.in_sector && fabsf(Q.spin) >= 300.0f) {
+            cue(CUE_RELEASE);
+        }
+        Q.in_sector = facing;
         if (in->tap || in->btn_ai || in->btn_boot) {
             if (fabsf(Q.spin) < 300.0f) {
                 foul("SPIN FIRST!");

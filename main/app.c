@@ -24,6 +24,7 @@
 #include "event.h"
 #include "scores.h"
 #include "game.h"
+#include "arena.h"
 #include "app.h"
 
 static const char *TAG = "app";
@@ -557,6 +558,7 @@ void app_run(void)
         last = now;
 
         read_input();
+        cue_tick(dt);
         update(dt);
         gfx_present(render);
 

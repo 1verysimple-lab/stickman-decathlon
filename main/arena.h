@@ -50,6 +50,26 @@ void arena_shake_meter(int x, int y, float rate, float v);
 /** Aim gauge 0..90 degrees with a green sweet-spot band. */
 void arena_angle_gauge(int x, int y, float deg, float sweet_lo, float sweet_hi);
 
+/* ---- action cues: tell the player what to do without looking at the screen ---- */
+typedef enum {
+    CUE_FLICK,      /* rising whoop + short-short buzz: jump / hop / push off now */
+    CUE_THROW,      /* wind-up swoosh + one long buzz: thrust now */
+    CUE_TAP,        /* two high beeps + short-long buzz: tap the screen now */
+    CUE_TWIST,      /* wobble + three quick ticks: twist now */
+    CUE_AIM_OK,     /* bright tick: tilt is in the sweet spot */
+    CUE_RELEASE,    /* ding + tick: facing the field, let go now */
+    CUE_HEARTBEAT,  /* thump-thump: you're tired, ease off */
+} cue_t;
+
+void cue(cue_t c);
+/** Call once per frame (app loop) to play scheduled multi-note cues. */
+void cue_tick(float dt);
+
+/** Parking-sensor beeper: beeps get faster and higher as `remaining` (m)
+ *  shrinks inside `range`. Silent outside it. One per event. */
+typedef struct { float acc; } cue_approach_t;
+void cue_approach(cue_approach_t *a, float remaining, float range, float dt);
+
 /* ---- rising bar (high jump, pole vault): 3 tries per height, out after 3 misses ---- */
 typedef struct {
     float bar;        /* current height */

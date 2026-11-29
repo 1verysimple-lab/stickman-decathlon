@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include "esp_random.h"
 #include "board.h"
+#include "audio.h"
 #include "arena.h"
 
 uint32_t arena_hash(int k)
@@ -90,6 +91,117 @@ void arena_angle_gauge(int x, int y, float deg, float lo, float hi)
     gfx_fill_rect(px - 3, y - 5, 6, h + 10, good ? C_GREEN : C_WHITE);
     snprintf(buf, sizeof(buf), "%2.0f DEG", deg);
     gfx_text(x + w + 10, y, buf, 2, good ? C_GREEN : C_WHITE);
+}
+
+/* ---------- action cues ---------- */
+
+#define NQ 8
+static struct {
+    float delay, f0, f1, gain;
+    int ms;
+    bool used;
+} s_q[NQ];
+
+static void tone_at(float delay, float f0, float f1, int ms, float gain)
+{
+    if (delay <= 0.0f) {
+        audio_tone(f0, f1, ms, gain);
+        return;
+    }
+    for (int i = 0; i < NQ; i++) {
+        if (!s_q[i].used) {
+            s_q[i].used = true;
+            s_q[i].delay = delay;
+            s_q[i].f0 = f0;
+            s_q[i].f1 = f1;
+            s_q[i].ms = ms;
+            s_q[i].gain = gain;
+            return;
+        }
+    }
+}
+
+void cue_tick(float dt)
+{
+    for (int i = 0; i < NQ; i++) {
+        if (s_q[i].used) {
+            s_q[i].delay -= dt;
+            if (s_q[i].delay <= 0.0f) {
+                s_q[i].used = false;
+                audio_tone(s_q[i].f0, s_q[i].f1, s_q[i].ms, s_q[i].gain);
+            }
+        }
+    }
+}
+
+void cue(cue_t c)
+{
+    switch (c) {
+    case CUE_FLICK: {
+        static const uint16_t p[] = {60, 50, 60};
+        tone_at(0.0f, 400.0f, 1400.0f, 130, 0.75f);
+        board_haptic_pattern(p, 3, 1.0f);
+        break;
+    }
+    case CUE_THROW: {
+        static const uint16_t p[] = {280};
+        tone_at(0.0f, 200.0f, 900.0f, 220, 0.75f);
+        tone_at(0.22f, 900.0f, 1300.0f, 80, 0.6f);
+        board_haptic_pattern(p, 1, 1.0f);
+        break;
+    }
+    case CUE_TAP: {
+        static const uint16_t p[] = {50, 60, 180};
+        tone_at(0.0f, 1500.0f, 1500.0f, 50, 0.7f);
+        tone_at(0.09f, 1500.0f, 1500.0f, 50, 0.7f);
+        board_haptic_pattern(p, 3, 1.0f);
+        break;
+    }
+    case CUE_TWIST: {
+        static const uint16_t p[] = {35, 35, 35, 35, 35};
+        tone_at(0.0f, 700.0f, 500.0f, 60, 0.6f);
+        tone_at(0.06f, 500.0f, 800.0f, 60, 0.6f);
+        tone_at(0.12f, 800.0f, 600.0f, 60, 0.6f);
+        board_haptic_pattern(p, 5, 1.0f);
+        break;
+    }
+    case CUE_AIM_OK: {
+        static const uint16_t p[] = {20};
+        tone_at(0.0f, 1800.0f, 1950.0f, 35, 0.35f);
+        board_haptic_pattern(p, 1, 0.6f);
+        break;
+    }
+    case CUE_RELEASE: {
+        static const uint16_t p[] = {45};
+        tone_at(0.0f, 1320.0f, 1320.0f, 90, 0.6f);
+        board_haptic_pattern(p, 1, 0.9f);
+        break;
+    }
+    case CUE_HEARTBEAT: {
+        static const uint16_t p[] = {70, 90, 70};
+        tone_at(0.0f, 90.0f, 60.0f, 60, 0.35f);
+        tone_at(0.16f, 90.0f, 60.0f, 60, 0.3f);
+        board_haptic_pattern(p, 3, 0.9f);
+        break;
+    }
+    }
+}
+
+void cue_approach(cue_approach_t *a, float remaining, float range, float dt)
+{
+    if (remaining <= 0.0f || remaining > range) {
+        a->acc = 0.0f;
+        return;
+    }
+    const float k = remaining / range;            /* 1 far .. 0 here */
+    const float interval = 0.07f + 0.40f * k;
+    a->acc += dt;
+    if (a->acc >= interval) {
+        a->acc = 0.0f;
+        audio_tone(700.0f + 900.0f * (1.0f - k), 700.0f + 900.0f * (1.0f - k), 28, 0.35f);
+        static const uint16_t p[] = {16};
+        board_haptic_pattern(p, 1, 0.5f);
+    }
 }
 
 void bar_init(bar_t *b, float start, float step, float max)

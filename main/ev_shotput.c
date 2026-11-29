@@ -39,9 +39,14 @@ static struct {
     float cam;
     float mark;
     bool foul;
+    bool aim_in, push_cued;
+    float in_zone_t;
     const char *msg;
     uint16_t msg_col;
 } S;
+
+#define AIM_LO 34.0f
+#define AIM_HI 46.0f
 
 static inline float sx_of(float d)
 {
@@ -59,6 +64,9 @@ static void new_attempt(void)
     S.t = 0.0f;
     S.cam = 0.0f;
     S.foul = false;
+    S.aim_in = false;
+    S.push_cued = false;
+    S.in_zone_t = 0.0f;
     S.msg = "HOLD STILL";
     S.msg_col = C_WHITE;
 }
@@ -107,7 +115,25 @@ static bool update(float dt, const ev_input_t *in)
         }
         break;
 
-    case PH_AIM:
+    case PH_AIM: {
+        /* Eyes-free aiming: tick on entering the sweet spot, "PUSH" once held there. */
+        const bool in = S.aim >= AIM_LO && S.aim <= AIM_HI;
+        const bool out = S.aim < AIM_LO - 3.0f || S.aim > AIM_HI + 3.0f;
+        if (in && !S.aim_in) {
+            cue(CUE_AIM_OK);
+            S.in_zone_t = 0.0f;
+            S.push_cued = false;
+        }
+        if (in) {
+            S.aim_in = true;
+            S.in_zone_t += dt;
+            if (!S.push_cued && S.in_zone_t > 0.35f) {
+                S.push_cued = true;
+                cue(CUE_THROW);
+            }
+        } else if (out) {
+            S.aim_in = false;
+        }
         if (S.t > 0.3f && dyn > PUSH_G) {
             S.ph = PH_PUSH;
             S.t = 0.0f;
@@ -124,6 +150,7 @@ static bool update(float dt, const ev_input_t *in)
             board_vibrate(250);
         }
         break;
+    }
 
     case PH_PUSH:
         S.rel_peak = fmaxf(S.rel_peak, dyn);

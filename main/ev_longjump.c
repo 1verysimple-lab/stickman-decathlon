@@ -40,6 +40,8 @@ static struct {
     float take_d, take_v, take_deg, jump, apex, flight_T;
     float mark;
     bool foul;
+    cue_approach_t appr;
+    bool cued;
     struct { float x, y, vx, vy, life; } sand[NSAND];
     const char *msg;
     uint16_t msg_col;
@@ -58,6 +60,7 @@ static void new_attempt(void)
     L.cam = 0.0f;
     L.up_ema = 0.6f;
     L.foul = false;
+    L.cued = false;
     L.msg = "GET READY";
     L.msg_col = C_WHITE;
 }
@@ -126,6 +129,15 @@ static bool update(float dt, const ev_input_t *in)
         L.run_ph += 6.2832f * L.v / (1.6f + 0.26f * L.v) * dt;
         if (L.t > 1.5f) {
             L.msg = "FLICK UP AT THE BOARD!";
+        }
+        {
+            /* aim to leave ~0.3 m before the board after a ~0.25 s reaction */
+            const float cue_d = BOARD_D - 0.3f - 0.25f * L.v;
+            cue_approach(&L.appr, cue_d - L.d, 12.0f, dt);
+            if (!L.cued && L.d >= cue_d) {
+                L.cued = true;
+                cue(CUE_FLICK);
+            }
         }
         if (L.d > BOARD_D - 10.0f && up > fmaxf(1.5f, 1.7f * L.up_ema)) {
             take_off(up);

@@ -45,9 +45,32 @@ static struct {
     float jx, jy, jang;     /* javelin position (m) and angle (rad) */
     float mark;
     bool foul;
+    cue_approach_t appr;
+    bool cued, aim_in;
+    float aim_cue_t;
     const char *msg;
     uint16_t msg_col;
 } J;
+
+#define AIM_LO 30.0f
+#define AIM_HI 42.0f
+
+/* Tick when the tilt enters the sweet spot (with a little hysteresis). */
+static void aim_cue(float dt)
+{
+    J.aim_cue_t += dt;
+    const bool in = J.aim >= AIM_LO && J.aim <= AIM_HI;
+    const bool out = J.aim < AIM_LO - 3.0f || J.aim > AIM_HI + 3.0f;
+    if (in && !J.aim_in && J.aim_cue_t > 0.5f) {
+        cue(CUE_AIM_OK);
+        J.aim_cue_t = 0.0f;
+    }
+    if (in) {
+        J.aim_in = true;
+    } else if (out) {
+        J.aim_in = false;
+    }
+}
 
 static inline float sx_of(float d)
 {
@@ -67,6 +90,8 @@ static void new_attempt(void)
     J.cam = 0.0f;
     J.peak_ema = 1.0f;
     J.foul = false;
+    J.cued = false;
+    J.aim_in = false;
     J.msg = "HOLD STILL";
     J.msg_col = C_WHITE;
 }
@@ -127,6 +152,16 @@ static bool update(float dt, const ev_input_t *in)
         J.run_ph += 6.2832f * J.v / (1.6f + 0.26f * J.v) * dt;
         if (J.t > 1.2f) {
             J.msg = "TILT TO AIM - THRUST!";
+        }
+        aim_cue(dt);
+        {
+            /* throw cue so a ~0.25 s reaction releases just before the line */
+            const float cue_d = LINE_D - 0.8f - 0.25f * J.v;
+            cue_approach(&J.appr, cue_d - J.d, 12.0f, dt);
+            if (!J.cued && J.d >= cue_d) {
+                J.cued = true;
+                cue(CUE_THROW);
+            }
         }
         /* A throw is one spike well above the running shake. */
         if (J.d > 6.0f && dyn > fmaxf(2.4f, 1.6f * J.peak_ema)) {

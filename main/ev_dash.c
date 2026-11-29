@@ -88,6 +88,9 @@ static struct {
     int next_hurdle;
     bool knocked[MAX_HURDLES];
     int crashes;
+    cue_approach_t appr;      /* beeps towards the next hurdle */
+    int cued_hurdle;          /* last hurdle we've said "flick" for */
+    float hb_t;               /* 400 m: heartbeat timer when tired */
     runner_t me, rv[NRIVAL];
     float cam;
     float step_ph;
@@ -154,6 +157,8 @@ static void to_marks(void)
     D.up_ema = 0.6f;
     D.next_hurdle = 0;
     D.crashes = 0;
+    D.cued_hurdle = -1;
+    D.hb_t = 0.0f;
     memset(D.knocked, 0, sizeof(D.knocked));
     setup_rivals();
     msg("ON YOUR MARKS", C_WHITE, 1.4f);
@@ -300,6 +305,24 @@ static bool update(float dt, const ev_input_t *in)
             m->v = fmaxf(0.0f, m->v + dv * dt);
             if (D.c->hurdles) {
                 hurdle_logic(up);
+                /* Eyes-free: beeps speed up towards each hurdle, then "FLICK"
+                 * early enough that your reaction lands you in the hop window. */
+                if (D.next_hurdle < D.c->hurdles) {
+                    const float ahead = hurdle_d(D.next_hurdle) - m->d;
+                    const float cue_at = 1.4f + 0.25f * m->v;
+                    cue_approach(&D.appr, ahead - cue_at, 6.0f, dt);
+                    if (ahead <= cue_at && D.cued_hurdle != D.next_hurdle) {
+                        D.cued_hurdle = D.next_hurdle;
+                        cue(CUE_FLICK);
+                    }
+                }
+            }
+            if (D.c->stamina && D.stamina < 0.25f) {
+                D.hb_t -= dt;
+                if (D.hb_t <= 0.0f) {
+                    D.hb_t = 0.9f;
+                    cue(CUE_HEARTBEAT);
+                }
             }
         } else {
             m->v = fmaxf(0.0f, m->v - 4.0f * dt);

@@ -41,6 +41,8 @@ static struct {
     bool arched, cleared, balk;
     float h;                /* current hip lift (m) */
     float bar_fall;         /* bar knocked: 0..1 fall animation */
+    cue_approach_t appr;
+    bool cued, twist_cued;
     const char *msg;
     uint16_t msg_col;
 } H;
@@ -61,6 +63,8 @@ static void new_jump(void)
     H.arch = 0.0f;
     H.balk = false;
     H.bar_fall = 0.0f;
+    H.cued = false;
+    H.twist_cued = false;
     static char buf[24];
     snprintf(buf, sizeof(buf), "BAR %.2f M", H.bar.bar);
     H.msg = buf;
@@ -135,6 +139,14 @@ static bool update(float dt, const ev_input_t *in)
         if (TAKE_D - H.d < 4.0f) {
             H.msg = "FLICK UP!";
         }
+        {
+            const float cue_d = TAKE_D - 0.25f * H.v;
+            cue_approach(&H.appr, cue_d - H.d, 8.0f, dt);
+            if (!H.cued && H.d >= cue_d) {
+                H.cued = true;
+                cue(CUE_FLICK);
+            }
+        }
         if (H.d > TAKE_D - 3.0f && up > fmaxf(1.5f, 1.7f * H.up_ema)) {
             take_off(up);
         } else {
@@ -152,6 +164,10 @@ static bool update(float dt, const ev_input_t *in)
         H.d = H.take_d + 2.6f * u;
         H.h = (H.peak - 0.95f + 0.25f) * 4.0f * u * (1.0f - u);
         H.cam = H.d;
+        if (!H.twist_cued && u >= 0.28f) {
+            H.twist_cued = true;
+            cue(CUE_TWIST);
+        }
         /* Arch: a fast twist near the top of the jump. */
         if (!H.arched && gyro > 300.0f) {
             H.arched = true;

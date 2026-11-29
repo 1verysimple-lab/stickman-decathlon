@@ -46,6 +46,9 @@ void board_vibrate(int ms);
  *  with a light water-drag texture. Long + strong for heavy pulls, short for quick ones. */
 void board_haptic_pull(int ms, float strength);
 
+/** On/off vibration pattern: ms[] = on, off, on, off ... (up to 8 entries). */
+void board_haptic_pattern(const uint16_t *ms, int n, float strength);
+
 /** Textured water/impact rumble haptic for rapids, hydro-surge, and obstacle hits. */
 void board_haptic_rumble(int ms, float strength);
 
