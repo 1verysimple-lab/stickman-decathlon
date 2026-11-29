@@ -33,6 +33,7 @@ static struct {
     float take_dyn, take_up;   /* peaks since the last motion_take_peaks() */
     float take_gyro;
     float spin_rate, spin_deg;
+    float lpf[3];              /* fast low-pass for rhythm tilting */
     float ref[3];              /* tilt reference (unit gravity vector) */
     bool primed;
 } M;
@@ -51,11 +52,14 @@ static void on_sample(const imu_sample_t *s, float dt)
     if (!M.primed) {
         for (int i = 0; i < 3; i++) {
             M.lp[i] = a[i];
+            M.lpf[i] = a[i];
         }
         M.primed = true;
     }
+    const float k_fast = 1.0f - expf(-dt / 0.04f);
     float hp[3], mag2 = 0.0f;
     for (int i = 0; i < 3; i++) {
+        M.lpf[i] += (a[i] - M.lpf[i]) * k_fast;
         M.lp[i] += (a[i] - M.lp[i]) * k_lp;
         hp[i] = a[i] - M.lp[i];
         M.var[i] += (hp[i] * hp[i] - M.var[i]) * k_var;
@@ -188,6 +192,25 @@ void motion_take_peaks(float *dyn_g, float *up_g)
     M.take_dyn = 0.0f;
     M.take_up = 0.0f;
     portEXIT_CRITICAL(&s_lock);
+}
+
+static float fast_axis(int i)
+{
+    portENTER_CRITICAL(&s_lock);
+    const float n = sqrtf(M.lpf[0] * M.lpf[0] + M.lpf[1] * M.lpf[1] + M.lpf[2] * M.lpf[2]);
+    const float v = n > 0.3f ? M.lpf[i] / n : 0.0f;
+    portEXIT_CRITICAL(&s_lock);
+    return v;
+}
+
+float motion_roll(void)
+{
+    return fast_axis(0);   /* same axis the kayak rows with */
+}
+
+float motion_pitch(void)
+{
+    return fast_axis(1);
 }
 
 float motion_take_gyro_peak(void)

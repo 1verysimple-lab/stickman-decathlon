@@ -31,6 +31,7 @@ typedef struct {
     float ppm;
     int mark_every;          /* distance numbers on the infield */
     bool stamina;
+    bool tilt_run;           /* rhythm tilting (kayak-style) instead of shaking */
     int hurdles;
     float hurdle0, hurdle_gap;
     float rival_t[3];
@@ -42,11 +43,11 @@ static const run_cfg_t CFG_100 = {
 };
 static const run_cfg_t CFG_400 = {
     .title = "400 M", .dist = 400.0f, .vtop = 10.0f, .rate_k = 10.0f, .ppm = 20.0f, .mark_every = 50,
-    .stamina = true, .rival_t = {52.0f, 56.0f, 61.0f},
+    .stamina = true, .tilt_run = true, .rival_t = {52.0f, 56.0f, 61.0f},
 };
 static const run_cfg_t CFG_HURDLES = {
     .title = "110 M H", .dist = 110.0f, .vtop = 10.8f, .rate_k = 10.0f, .ppm = 26.0f, .mark_every = 10,
-    .hurdles = 10, .hurdle0 = 13.72f, .hurdle_gap = 9.14f, .rival_t = {14.6f, 15.8f, 17.2f},
+    .tilt_run = true, .hurdles = 10, .hurdle0 = 13.72f, .hurdle_gap = 9.14f, .rival_t = {14.6f, 15.8f, 17.2f},
 };
 
 #define CAM_X     150.0f
@@ -91,6 +92,7 @@ static struct {
     cue_approach_t appr;      /* beeps towards the next hurdle */
     int cued_hurdle;          /* last hurdle we've said "flick" for */
     float hb_t;               /* 400 m: heartbeat timer when tired */
+    tiltrun_t tr;             /* rhythm tilting state (400 m, hurdles) */
     runner_t me, rv[NRIVAL];
     float cam;
     float step_ph;
@@ -248,11 +250,21 @@ static bool update(float dt, const ev_input_t *in)
             msg("SET", C_YELLOW, 10.0f);
             audio_tone(880.0f, 880.0f, 90, 0.35f);
             D.strides0 = motion_stride_count();
+            tiltrun_reset(&D.tr);   /* this hold is neutral */
         }
         break;
 
-    case PH_SET:
-        if (D.t > 0.3f && motion_stride_count() - D.strides0 >= 3) {
+    case PH_SET: {
+        bool jumped;
+        if (D.c->tilt_run) {
+            if (D.t <= 0.3f) {
+                tiltrun_reset(&D.tr);   /* settle */
+            }
+            jumped = D.t > 0.3f && fabsf(motion_roll() - D.tr.center) > TILTRUN_TH * 1.2f;
+        } else {
+            jumped = D.t > 0.3f && motion_stride_count() - D.strides0 >= 3;
+        }
+        if (jumped) {
             D.false_starts++;
             board_vibrate(220);
             audio_tone(240.0f, 120.0f, 260, 0.7f);
@@ -282,6 +294,7 @@ static bool update(float dt, const ev_input_t *in)
             audio_set_water_level(0.25f);
         }
         break;
+    }
 
     case PH_RUN:
     case PH_DONE: {
@@ -290,7 +303,7 @@ static bool update(float dt, const ev_input_t *in)
         }
         runner_t *m = &D.me;
         if (D.ph == PH_RUN && !D.dq) {
-            if (D.react < 0.0f && motion_stride_count() - D.strides0 >= 2) {
+            if (D.react < 0.0f && (D.c->tilt_run ? D.tr.strides >= 1 : motion_stride_count() - D.strides0 >= 2)) {
                 D.react = D.race_t;
             }
             float vtop = D.c->vtop;
@@ -300,9 +313,13 @@ static bool update(float dt, const ev_input_t *in)
                                    + (m->v < 6.5f ? 0.02f * dt : 0.0f), 0.0f, 1.0f);
                 vtop *= 0.68f + 0.32f * D.stamina;
             }
-            const float vt = vtop * tanhf(D.rate / D.c->rate_k);
-            const float dv = clampf((vt - m->v) * 2.2f, -3.5f, 7.0f);
-            m->v = fmaxf(0.0f, m->v + dv * dt);
+            if (D.c->tilt_run) {
+                m->v = tiltrun_update(&D.tr, m->v, vtop, dt);
+            } else {
+                const float vt = vtop * tanhf(D.rate / D.c->rate_k);
+                const float dv = clampf((vt - m->v) * 2.2f, -3.5f, 7.0f);
+                m->v = fmaxf(0.0f, m->v + dv * dt);
+            }
             if (D.c->hurdles) {
                 hurdle_logic(up);
                 /* Eyes-free: beeps speed up towards each hurdle, then "FLICK"
@@ -330,7 +347,8 @@ static bool update(float dt, const ev_input_t *in)
         m->d += m->v * dt;
         advance_anim(m, dt);
 
-        if (m->v > 1.0f && floorf(m->phase / 3.14159f) != floorf(D.step_ph / 3.14159f)) {
+        /* footsteps (tilt running already ticks on every stride) */
+        if (!D.c->tilt_run && m->v > 1.0f && floorf(m->phase / 3.14159f) != floorf(D.step_ph / 3.14159f)) {
             audio_tone(140.0f + 6.0f * m->v, 90.0f, 22, 0.18f);
         }
         D.step_ph = m->phase;
@@ -488,7 +506,11 @@ static void draw_hud(void)
         gfx_text_c(80, 12, buf, 4, C_WHITE);
         gfx_text(LCD_W - 16 - gfx_text_width(D.c->title, 2), 14, D.c->title, 2, C_WHITE);
 
-        arena_shake_meter(16, 54, D.rate, D.me.v);
+        if (D.c->tilt_run) {
+            tiltrun_meter(&D.tr, 16, 54);
+        } else {
+            arena_shake_meter(16, 54, D.rate, D.me.v);
+        }
 
         if (D.c->stamina) {
             gfx_text(330, 34, "ENERGY", 1, C_WHITE);
@@ -503,7 +525,7 @@ static void draw_hud(void)
         }
         gfx_fill_circle(16 + 448 * clampf(D.me.d / D.c->dist, 0, 1), 93, 6, C_YELLOW);
 
-        if (D.ph == PH_RUN && D.rate < 6.0f && ((int)(D.race_t * 4) & 1)) {
+        if (D.ph == PH_RUN && !D.c->tilt_run && D.rate < 6.0f && ((int)(D.race_t * 4) & 1)) {
             gfx_text(330, 74, "SHAKE!", 2, C_ORANGE);
         }
     }
@@ -567,14 +589,14 @@ const event_def_t ev_dash100 = {
 
 const event_def_t ev_run400 = {
     .name = "400 M",
-    .how = {"SHAKE TO RUN", "WATCH YOUR ENERGY BAR", "SPRINT TOO EARLY", "AND YOU FADE!"},
+    .how = {"TILT LEFT + RIGHT", "IN RHYTHM TO RUN", "WATCH YOUR ENERGY -", "SPRINT EARLY = FADE!"},
     .lower_better = true, .unit = "S", .pts_zero = 100.0f, .pts_ref = 50.0f,
     .start = start_400, .update = update, .render = render, .result = result,
 };
 
 const event_def_t ev_hurdles = {
     .name = "110 M HURDLES",
-    .how = {"SHAKE SIDEWAYS TO RUN", "FLICK THE BOARD UP", "TO HOP EACH HURDLE", NULL},
+    .how = {"TILT LEFT + RIGHT", "IN RHYTHM TO RUN", "FLICK THE BOARD UP", "TO HOP EACH HURDLE"},
     .lower_better = true, .unit = "S", .pts_zero = 30.0f, .pts_ref = 14.0f,
     .start = start_hurdles, .update = update, .render = render, .result = result,
 };

@@ -42,6 +42,7 @@ static struct {
     float bar_fall;
     cue_approach_t appr;
     bool cued, push_cued;
+    tiltrun_t tr;
     const char *msg;
     uint16_t msg_col;
 } P;
@@ -109,14 +110,15 @@ static bool update(float dt, const ev_input_t *in)
         if (P.t > 1.3f) {
             P.ph = PH_RUN;
             P.t = 0.0f;
-            P.msg = "SHAKE TO SPRINT";
+            P.msg = "TILT L + R TO SPRINT";
+            tiltrun_reset(&P.tr);
             P.msg_col = C_YELLOW;
             audio_tone(880.0f, 880.0f, 80, 0.35f);
         }
         break;
 
     case PH_RUN:
-        P.v = arena_run_speed(P.v, motion_shake_rate(), V_RUN, dt);
+        P.v = tiltrun_update(&P.tr, P.v, V_RUN, dt);
         P.d += P.v * dt;
         P.run_ph += 6.2832f * P.v / (1.6f + 0.26f * P.v) * dt;
         if (PLANT_D - P.d < 6.0f) {
@@ -269,7 +271,7 @@ static void render(void)
     if (arena_rows(0, 118)) {
         bar_draw(&P.bar, "POLE VAULT");
         if (P.ph == PH_RUN) {
-            arena_shake_meter(16, 82, motion_shake_rate(), P.v);
+            tiltrun_meter(&P.tr, 16, 82);
         }
     }
     if (P.msg) {
@@ -284,7 +286,7 @@ static float result(void)
 
 const event_def_t ev_polevault = {
     .name = "POLE VAULT",
-    .how = {"SHAKE TO SPRINT", "TAP TO PLANT AT THE", "GREEN MARK, THEN", "FLICK UP TO PUSH OFF"},
+    .how = {"TILT L + R TO SPRINT", "TAP TO PLANT ON THE", "CUE, THEN FLICK UP", "TO PUSH OFF"},
     .lower_better = false, .unit = "M", .pts_zero = 2.0f, .pts_ref = 5.4f,
     .start = start, .update = update, .render = render, .result = result,
 };

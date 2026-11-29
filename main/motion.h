@@ -48,6 +48,12 @@ float motion_spin_rate(void);
 float motion_spin_deg(void);
 void motion_spin_zero(void);
 
+/* ---- Tilt (rhythm running, like the kayak) ----
+ * Fast-filtered (tau ~40 ms) gravity direction in board axes: sine of the
+ * left/right roll (X) and forward/back pitch (Y). Signed, -1..1. */
+float motion_roll(void);
+float motion_pitch(void);
+
 /* ---- Aim (throws, jumps) ---- */
 
 /** Remember the current hold as "level" (0 degrees). */

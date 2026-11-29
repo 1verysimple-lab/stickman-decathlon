@@ -43,6 +43,7 @@ static struct {
     float bar_fall;         /* bar knocked: 0..1 fall animation */
     cue_approach_t appr;
     bool cued, twist_cued;
+    tiltrun_t tr;
     const char *msg;
     uint16_t msg_col;
 } H;
@@ -126,14 +127,15 @@ static bool update(float dt, const ev_input_t *in)
         if (H.t > 1.3f) {
             H.ph = PH_RUN;
             H.t = 0.0f;
-            H.msg = "SHAKE TO RUN IN";
+            H.msg = "TILT L + R TO RUN IN";
+            tiltrun_reset(&H.tr);
             H.msg_col = C_YELLOW;
             audio_tone(880.0f, 880.0f, 80, 0.35f);
         }
         break;
 
     case PH_RUN:
-        H.v = arena_run_speed(H.v, motion_shake_rate(), V_RUN, dt);
+        H.v = tiltrun_update(&H.tr, H.v, V_RUN, dt);
         H.d += H.v * dt;
         H.run_ph += 6.2832f * H.v / (1.6f + 0.26f * H.v) * dt;
         if (TAKE_D - H.d < 4.0f) {
@@ -265,7 +267,7 @@ static void render(void)
     if (arena_rows(0, 118)) {
         bar_draw(&H.bar, "HIGH JUMP");
         if (H.ph == PH_RUN) {
-            arena_shake_meter(16, 82, motion_shake_rate(), H.v);
+            tiltrun_meter(&H.tr, 16, 82);
         }
     }
     if (H.msg) {
@@ -280,7 +282,7 @@ static float result(void)
 
 const event_def_t ev_highjump = {
     .name = "HIGH JUMP",
-    .how = {"SHAKE TO RUN IN", "FLICK UP AT THE MARK", "TWIST THE BOARD AT", "THE TOP TO ARCH!"},
+    .how = {"TILT L + R TO RUN IN", "FLICK UP ON THE CUE", "TWIST THE BOARD AT", "THE TOP TO ARCH!"},
     .lower_better = false, .unit = "M", .pts_zero = 1.0f, .pts_ref = 2.15f,
     .start = start, .update = update, .render = render, .result = result,
 };

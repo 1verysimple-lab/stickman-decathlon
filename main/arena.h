@@ -50,6 +50,27 @@ void arena_shake_meter(int x, int y, float rate, float v);
 /** Aim gauge 0..90 degrees with a green sweet-spot band. */
 void arena_angle_gauge(int x, int y, float deg, float sweet_lo, float sweet_hi);
 
+/* ---- rhythm running (kayak-style): tilt left / right alternately ----
+ * Each alternating tilt past the threshold is a stride. Cadence sets the
+ * speed (~3.2 strides/s = full speed) and a steady rhythm adds up to 18%. */
+#define TILTRUN_TH 0.22f   /* ~13 degrees from the start hold */
+typedef struct {
+    float center;          /* roll at the start hold */
+    float rel;             /* current roll relative to it */
+    int side;              /* side of the last stride (-1 / 1, 0 none) */
+    float t, last_t, prev_dt;
+    float cad;             /* strides per second, smoothed */
+    float steady;          /* 0..1 rhythm consistency */
+    uint32_t strides;
+} tiltrun_t;
+
+/** Take the current hold as neutral and clear the rhythm. */
+void tiltrun_reset(tiltrun_t *r);
+/** Detect strides (tick on each) and return the new speed for this frame. */
+float tiltrun_update(tiltrun_t *r, float v, float vtop, float dt);
+/** L/R meter with the next side lit, plus cadence. */
+void tiltrun_meter(const tiltrun_t *r, int x, int y);
+
 /* ---- action cues: tell the player what to do without looking at the screen ---- */
 typedef enum {
     CUE_FLICK,      /* rising whoop + short-short buzz: jump / hop / push off now */

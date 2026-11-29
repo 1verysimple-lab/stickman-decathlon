@@ -1,8 +1,10 @@
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include "esp_random.h"
 #include "board.h"
 #include "audio.h"
+#include "motion.h"
 #include "arena.h"
 
 uint32_t arena_hash(int k)
@@ -91,6 +93,71 @@ void arena_angle_gauge(int x, int y, float deg, float lo, float hi)
     gfx_fill_rect(px - 3, y - 5, 6, h + 10, good ? C_GREEN : C_WHITE);
     snprintf(buf, sizeof(buf), "%2.0f DEG", deg);
     gfx_text(x + w + 10, y, buf, 2, good ? C_GREEN : C_WHITE);
+}
+
+/* ---------- rhythm running ---------- */
+
+void tiltrun_reset(tiltrun_t *r)
+{
+    memset(r, 0, sizeof(*r));
+    r->center = motion_roll();
+    r->steady = 0.5f;
+}
+
+float tiltrun_update(tiltrun_t *r, float v, float vtop, float dt)
+{
+    r->t += dt;
+    r->rel = motion_roll() - r->center;
+    int s = 0;
+    if (r->rel < -TILTRUN_TH && r->side != -1) {
+        s = -1;
+    } else if (r->rel > TILTRUN_TH && r->side != 1) {
+        s = 1;
+    }
+    if (s) {
+        const float d = r->t - r->last_t;
+        if (r->strides > 0 && d < 1.5f) {
+            const float inst = 1.0f / fmaxf(d, 0.12f);
+            r->cad += (inst - r->cad) * 0.45f;
+            if (r->prev_dt > 0.0f) {
+                const float var = fabsf(d - r->prev_dt) / r->prev_dt;
+                const float st = 1.0f - fminf(1.0f, var * 2.5f);
+                r->steady += (st - r->steady) * 0.35f;
+            }
+            r->prev_dt = d;
+        } else {
+            r->cad = fmaxf(r->cad, 1.2f);   /* first stride from standing */
+            r->prev_dt = 0.0f;
+        }
+        r->last_t = r->t;
+        r->side = s;
+        r->strides++;
+        static const uint16_t p[] = {14};
+        board_haptic_pattern(p, 1, 0.55f);
+        audio_tone(170.0f, 110.0f, 22, 0.22f);
+    }
+    if (r->t - r->last_t > 0.6f) {
+        r->cad *= expf(-dt * 1.8f);           /* stopped tilting: slow down */
+    }
+    const float k = arena_clampf(r->cad / 3.2f, 0.0f, 1.0f);
+    const float vt = vtop * powf(k, 0.85f) * (0.82f + 0.18f * r->steady);
+    const float dv = arena_clampf((vt - v) * 2.0f, -3.0f, 6.0f);
+    return fmaxf(0.0f, v + dv * dt);
+}
+
+void tiltrun_meter(const tiltrun_t *r, int x, int y)
+{
+    char buf[20];
+    const int w = 220, h = 12, half = w / 2;
+    const int tz = (int)(TILTRUN_TH / 0.6f * half);
+    const int next = -r->side;   /* 0 = either */
+    gfx_fill_rect(x - 2, y - 2, w + 4, h + 4, C_DARK);
+    gfx_fill_rect(x, y, half - tz, h, next <= 0 ? RGB(40, 140, 255) : RGB(25, 55, 95));
+    gfx_fill_rect(x + half + tz, y, half - tz, h, next >= 0 ? RGB(235, 45, 55) : RGB(90, 30, 35));
+    const int px = x + half + (int)(arena_clampf(r->rel / 0.6f, -1.0f, 1.0f) * half);
+    gfx_fill_rect(px - 3, y - 5, 6, h + 10, C_WHITE);
+    snprintf(buf, sizeof(buf), "%.1f/S", r->cad);
+    gfx_text(x + w + 10, y - 1, buf, 2, r->steady > 0.7f ? C_GREEN : C_WHITE);
 }
 
 /* ---------- action cues ---------- */

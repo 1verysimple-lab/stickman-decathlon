@@ -48,6 +48,8 @@ static struct {
     cue_approach_t appr;
     bool cued, aim_in;
     float aim_cue_t;
+    tiltrun_t tr;
+    float pitch_ref;        /* aim = forward/back tilt from the ready hold */
     const char *msg;
     uint16_t msg_col;
 } J;
@@ -130,24 +132,26 @@ static bool update(float dt, const ev_input_t *in)
     J.t += dt;
     float dyn, up;
     motion_take_peaks(&dyn, &up);
-    J.aim = motion_tilt_deg();
+    /* Aim with the forward/back tilt so it doesn't fight the left/right running. */
+    J.aim = fabsf(asinf(arena_clampf(motion_pitch(), -1.0f, 1.0f)) - J.pitch_ref) * 57.2958f;
 
     switch (J.ph) {
     case PH_READY:
         if (J.t > 1.0f && J.t - dt <= 1.0f) {
-            motion_set_tilt_ref();   /* this hold = 0 degrees */
+            J.pitch_ref = asinf(arena_clampf(motion_pitch(), -1.0f, 1.0f));   /* this hold = 0 deg */
         }
         if (J.t > 1.3f) {
             J.ph = PH_RUN;
             J.t = 0.0f;
-            J.msg = "SHAKE TO RUN";
+            J.msg = "TILT L + R TO RUN";
+            tiltrun_reset(&J.tr);
             J.msg_col = C_YELLOW;
             audio_tone(880.0f, 880.0f, 80, 0.35f);
         }
         break;
 
     case PH_RUN:
-        J.v = arena_run_speed(J.v, motion_shake_rate(), V_RUN, dt);
+        J.v = tiltrun_update(&J.tr, J.v, V_RUN, dt);
         J.d += J.v * dt;
         J.run_ph += 6.2832f * J.v / (1.6f + 0.26f * J.v) * dt;
         if (J.t > 1.2f) {
@@ -362,7 +366,7 @@ static void render(void)
         gfx_text(16, 12, "JAVELIN", 3, C_WHITE);
         attempts_draw(&J.att);
         if (J.ph == PH_RUN || J.ph == PH_READY) {
-            arena_shake_meter(16, 52, motion_shake_rate(), J.v);
+            tiltrun_meter(&J.tr, 16, 52);
             arena_angle_gauge(16, 82, J.ph == PH_READY ? 0.0f : J.aim, 30.0f, 42.0f);
         } else if (J.ph == PH_FLIGHT) {
             snprintf(buf, sizeof(buf), "%.1f M", fmaxf(0.0f, J.jx - LINE_D));
@@ -384,7 +388,7 @@ static float result(void)
 
 const event_def_t ev_javelin = {
     .name = "JAVELIN",
-    .how = {"SHAKE TO RUN UP", "TILT TO AIM ~36 DEG", "THRUST THE BOARD", "BEFORE THE LINE!"},
+    .how = {"TILT L + R TO RUN UP", "TIP FORWARD/BACK TO", "AIM ~36 DEG, THRUST", "THE BOARD ON THE CUE"},
     .lower_better = false,
     .unit = "M",
     .pts_zero = 8.0f,

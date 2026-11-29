@@ -42,6 +42,7 @@ static struct {
     bool foul;
     cue_approach_t appr;
     bool cued;
+    tiltrun_t tr;
     struct { float x, y, vx, vy, life; } sand[NSAND];
     const char *msg;
     uint16_t msg_col;
@@ -117,14 +118,15 @@ static bool update(float dt, const ev_input_t *in)
         if (L.t > 1.2f) {
             L.ph = PH_RUN;
             L.t = 0.0f;
-            L.msg = "SHAKE SIDEWAYS TO RUN";
+            L.msg = "TILT L + R TO RUN";
             L.msg_col = C_YELLOW;
             audio_tone(880.0f, 880.0f, 80, 0.35f);
+            tiltrun_reset(&L.tr);
         }
         break;
 
     case PH_RUN:
-        L.v = arena_run_speed(L.v, motion_shake_rate(), V_RUN, dt);
+        L.v = tiltrun_update(&L.tr, L.v, V_RUN, dt);
         L.d += L.v * dt;
         L.run_ph += 6.2832f * L.v / (1.6f + 0.26f * L.v) * dt;
         if (L.t > 1.5f) {
@@ -300,7 +302,7 @@ static void render(void)
         gfx_text(16, 12, "LONG JUMP", 3, C_WHITE);
         attempts_draw(&L.att);
         if (L.ph == PH_RUN || L.ph == PH_READY) {
-            arena_shake_meter(16, 52, motion_shake_rate(), L.v);
+            tiltrun_meter(&L.tr, 16, 52);
             snprintf(buf, sizeof(buf), "BOARD IN %.0f M", fmaxf(0.0f, BOARD_D - L.d));
             gfx_text(16, 80, buf, 2, BOARD_D - L.d < 10.0f ? C_ORANGE : C_WHITE);
         } else if (L.ph == PH_FLIGHT) {
@@ -323,7 +325,7 @@ static float result(void)
 
 const event_def_t ev_longjump = {
     .name = "LONG JUMP",
-    .how = {"SHAKE SIDEWAYS TO RUN", "FLICK THE BOARD UP", "RIGHT AT THE BOARD", "DONT STEP OVER IT!"},
+    .how = {"TILT L + R IN RHYTHM", "TO RUN, FLICK THE", "BOARD UP ON THE CUE", "DONT STEP OVER IT!"},
     .lower_better = false,
     .unit = "M",
     .pts_zero = 2.2f,
