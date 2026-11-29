@@ -3,9 +3,16 @@
 #include "event.h"
 
 const event_def_t *const g_events[EV_COUNT] = {
-    [EV_100M]  = &ev_dash100,
-    [EV_KAYAK] = &ev_kayak,
-    /* the other eight arrive in milestones 2 and 3 */
+    [EV_100M]     = &ev_dash100,
+    [EV_LONGJUMP] = &ev_longjump,
+    [EV_SHOTPUT]  = &ev_shotput,
+    [EV_HIGHJUMP] = &ev_highjump,
+    [EV_400M]     = &ev_run400,
+    [EV_HURDLES]  = &ev_hurdles,
+    [EV_DISCUS]   = &ev_discus,
+    [EV_JAVELIN]  = &ev_javelin,
+    [EV_POLEVAULT] = &ev_polevault,
+    [EV_KAYAK]    = &ev_kayak,
 };
 
 /*

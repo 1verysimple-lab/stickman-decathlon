@@ -452,7 +452,7 @@ static void render_summary(void)
     if (A.deca_rank == 0) {
         gfx_text_c(240, 352, "NEW BEST DECATHLON!", 2, C_GOLD);
     } else {
-        gfx_text_c(240, 352, "MORE EVENTS COMING SOON", 2, C_CYAN);
+        gfx_text_c(240, 352, "WHAT A WORKOUT!", 2, C_CYAN);
     }
     stick_pose_t p;
     stick_pose_victory(&p, A.t);

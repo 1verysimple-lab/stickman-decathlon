@@ -1,0 +1,299 @@
+/*
+ * Event 7: DISCUS — spin around (or turn the board like a dial), then TAP to
+ * let go when you're facing the field.
+ *
+ * Power = spin speed at release. Direction = where you're facing when you let
+ * go: the dial shows the throwing sector; outside it is a foul. 12 seconds,
+ * at least one full turn, three attempts.
+ */
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include "esp_log.h"
+#include "board.h"
+#include "gfx.h"
+#include "audio.h"
+#include "motion.h"
+#include "stickman.h"
+#include "event.h"
+#include "arena.h"
+
+static const char *TAG = "discus";
+
+#define PPM        7.0f
+#define CAM_X      120.0f
+#define GROUND_Y   404.0f
+#define SECTOR     45.0f      /* +- degrees that count as facing the field */
+#define TIME_LIMIT 12.0f
+
+typedef enum { PH_READY, PH_SPIN, PH_FLIGHT, PH_LAND, PH_DONE } phase_t;
+
+static struct {
+    phase_t ph;
+    float t;
+    attempts_t att;
+    float spin, rate, heading;    /* total degrees, deg/s, 0..360 */
+    float mark, apex, flight_T;
+    float bx, by, cam;
+    bool foul;
+    float last_tick;              /* for the whoosh per half turn */
+    const char *msg;
+    uint16_t msg_col;
+} Q;
+
+static inline float sx_of(float d)
+{
+    return CAM_X + (d - Q.cam) * PPM;
+}
+
+static void new_attempt(void)
+{
+    Q.ph = PH_READY;
+    Q.t = 0.0f;
+    Q.cam = 0.0f;
+    Q.foul = false;
+    Q.msg = "HOLD STILL";
+    Q.msg_col = C_WHITE;
+}
+
+static void start(void)
+{
+    memset(&Q, 0, sizeof(Q));
+    new_attempt();
+}
+
+static float sector_err(void)
+{
+    return fminf(Q.heading, 360.0f - Q.heading);
+}
+
+static void foul(const char *why)
+{
+    Q.foul = true;
+    Q.ph = PH_LAND;
+    Q.t = 0.0f;
+    Q.msg = why;
+    Q.msg_col = C_RED;
+    audio_tone(240.0f, 120.0f, 300, 0.7f);
+    board_vibrate(250);
+}
+
+static void release(void)
+{
+    const float err = sector_err();
+    if (err > SECTOR) {
+        foul("OUT OF SECTOR");
+        return;
+    }
+    float pw = arena_clampf((fabsf(Q.rate) - 150.0f) / 650.0f, 0.0f, 1.0f);
+    pw = powf(pw, 0.85f);
+    Q.mark = fmaxf(1.0f, 8.0f + 62.0f * pw * (1.0f - 0.35f * err / SECTOR));
+    Q.apex = Q.mark * 0.18f;
+    Q.flight_T = 1.2f + Q.mark / 30.0f;
+    Q.ph = PH_FLIGHT;
+    Q.t = 0.0f;
+    audio_tone(400.0f, 1100.0f, 240, 0.5f);
+    board_haptic_rumble(200, 0.8f);
+    ESP_LOGI(TAG, "release: %.0f deg turned, rate %.0f dps (pw %.2f), sector err %.0f -> %.2f m",
+             Q.spin, Q.rate, pw, err, Q.mark);
+}
+
+static bool update(float dt, const ev_input_t *in)
+{
+    Q.t += dt;
+
+    switch (Q.ph) {
+    case PH_READY:
+        if (Q.t > 1.0f && Q.t - dt <= 1.0f) {
+            motion_spin_zero();
+        }
+        if (Q.t > 1.3f) {
+            Q.ph = PH_SPIN;
+            Q.t = 0.0f;
+            Q.msg = "SPIN! TAP TO THROW";
+            Q.msg_col = C_YELLOW;
+            audio_tone(880.0f, 880.0f, 80, 0.35f);
+        }
+        break;
+
+    case PH_SPIN: {
+        Q.spin = motion_spin_deg();
+        Q.rate = motion_spin_rate();
+        Q.heading = fmodf(fabsf(Q.spin), 360.0f);
+        const float half = floorf(fabsf(Q.spin) / 180.0f);
+        if (half != Q.last_tick && fabsf(Q.rate) > 150.0f) {
+            Q.last_tick = half;
+            audio_tone(180.0f + fabsf(Q.rate) * 0.3f, 120.0f, 50, 0.25f);
+        }
+        if (in->tap || in->btn_ai || in->btn_boot) {
+            if (fabsf(Q.spin) < 300.0f) {
+                foul("SPIN FIRST!");
+            } else {
+                release();
+            }
+        } else if (Q.t > TIME_LIMIT) {
+            foul("TIME! FOUL");
+        }
+        break;
+    }
+
+    case PH_FLIGHT: {
+        const float u = fminf(1.0f, Q.t / Q.flight_T);
+        Q.bx = Q.mark * u;
+        Q.by = 1.6f * (1.0f - u) + 4.0f * Q.apex * u * (1.0f - u);
+        Q.cam = fmaxf(0.0f, Q.bx - 12.0f);
+        if (u >= 1.0f) {
+            Q.ph = PH_LAND;
+            Q.t = 0.0f;
+            audio_tone(140.0f, 60.0f, 140, 0.6f);
+            board_vibrate(70);
+            audio_set_water_level(0.3f);
+            static char buf[16];
+            snprintf(buf, sizeof(buf), "%.2f M", Q.mark);
+            Q.msg = buf;
+            Q.msg_col = C_YELLOW;
+        }
+        break;
+    }
+
+    case PH_LAND:
+        if (Q.t > 2.2f || (Q.t > 0.8f && in->tap)) {
+            attempts_add(&Q.att, Q.foul ? -1.0f : Q.mark);
+            audio_set_water_level(0.0f);
+            if (Q.att.n >= ATTEMPTS) {
+                Q.ph = PH_DONE;
+                Q.t = 0.0f;
+                static char buf[24];
+                const float b = attempts_best(&Q.att);
+                if (b < 0.0f) {
+                    snprintf(buf, sizeof(buf), "NO MARK");
+                } else {
+                    snprintf(buf, sizeof(buf), "BEST %.2f M", b);
+                }
+                Q.msg = buf;
+                Q.msg_col = C_GOLD;
+            } else {
+                new_attempt();
+            }
+        }
+        break;
+
+    case PH_DONE:
+        if (Q.t > 2.5f || (Q.t > 0.8f && (in->tap || in->btn_ai))) {
+            return true;
+        }
+        break;
+    }
+    return false;
+}
+
+/* Top-down dial: throwing sector + an arrow showing where you face. */
+static void draw_dial(int cx, int cy, int r)
+{
+    gfx_fill_circle(cx, cy, r + 4, C_DARK);
+    gfx_fill_circle(cx, cy, r, RGB(40, 70, 50));
+    /* sector wedge (front = straight up on the dial) */
+    const float a0 = -SECTOR * 0.0174533f, a1 = SECTOR * 0.0174533f;
+    const float xs[4] = {cx, cx + sinf(a0) * r, cx, cx + sinf(a1) * r};
+    const float ys[4] = {cy, cy - cosf(a0) * r, cy - r, cy - cosf(a1) * r};
+    gfx_fill_quad(xs, ys, RGB(60, 150, 80));
+    const float a = Q.heading * 0.0174533f;
+    const bool good = sector_err() <= SECTOR;
+    gfx_line(cx, cy, cx + sinf(a) * (r - 6), cy - cosf(a) * (r - 6), 4.0f, good ? C_GREEN : C_RED);
+    gfx_fill_circle(cx, cy, 6, C_YELLOW);
+}
+
+static void render(void)
+{
+    char buf[24];
+    arena_stadium(Q.cam * PPM, Q.ph == PH_FLIGHT || Q.ph == PH_LAND, Q.t);
+    gfx_fill_rect(0, ARENA_GROUND_TOP, LCD_W, LCD_H - ARENA_GROUND_TOP, C_GRASS);
+
+    /* cage + circle, distance lines every 10 m */
+    const float xc = sx_of(0.0f);
+    gfx_fill_rect((int)xc - 26, (int)GROUND_Y - 3, 52, 9, RGB(150, 150, 155));
+    for (int k = -2; k <= 2; k += 4) {
+        gfx_fill_rect((int)xc - 34 + (k + 2) * 17, (int)GROUND_Y - 110, 2, 110, RGB(90, 90, 100));
+    }
+    for (int m = 10; m <= 80; m += 10) {
+        const float x = sx_of((float)m);
+        if (x < -30 || x > LCD_W + 30) {
+            continue;
+        }
+        gfx_fill_rect((int)x - 1, ARENA_GROUND_TOP + 30, 2, LCD_H - ARENA_GROUND_TOP - 30, C_LINE);
+        snprintf(buf, sizeof(buf), "%dM", m);
+        gfx_text((int)x + 4, 446, buf, 2, C_WHITE);
+    }
+
+    /* athlete: arms out, swapping front/back with the spin */
+    stick_pose_t p;
+    stick_pose_stand(&p);
+    bool holding = Q.ph == PH_READY || Q.ph == PH_SPIN;
+    if (Q.ph == PH_SPIN) {
+        const float c = cosf(Q.heading * 0.0174533f);
+        p.sh[1] = 1.57f * c;
+        p.sh[0] = -1.57f * c;
+        p.elb[0] = p.elb[1] = 0.0f;
+        p.knee[0] = p.knee[1] = 0.4f;
+        p.hip_dy = 4.0f;
+    } else if (Q.ph == PH_FLIGHT || (Q.ph == PH_LAND && !Q.foul)) {
+        p.sh[1] = 1.7f;
+        p.sh[0] = -1.2f;
+        p.lean = 0.3f;
+    } else if (Q.ph == PH_DONE && attempts_best(&Q.att) >= 0.0f) {
+        stick_pose_victory(&p, Q.t);
+    }
+    const float ax = sx_of(0.0f);
+    stick_shadow(ax, GROUND_Y, 1.0f);
+    stick_draw(ax, GROUND_Y, 1.0f, &p, C_YELLOW, C_WHITE);
+
+    const uint16_t disc = RGB(230, 200, 60);
+    if (holding) {
+        float hx, hy;
+        stick_hand(ax, GROUND_Y, 1.0f, &p, 1, &hx, &hy);
+        gfx_fill_ellipse(hx, hy, 7, 3, disc);
+    } else if (Q.ph == PH_FLIGHT) {
+        gfx_fill_ellipse(sx_of(Q.bx), GROUND_Y - Q.by * PPM * 3.0f, 7, 3 + 2 * fabsf(sinf(Q.t * 20.0f)), disc);
+    } else if ((Q.ph == PH_LAND || Q.ph == PH_DONE) && !Q.foul) {
+        const float lx = sx_of(Q.mark);
+        gfx_fill_ellipse(lx, GROUND_Y - 3, 7, 3, disc);
+        gfx_fill_rect((int)lx - 1, (int)GROUND_Y - 34, 2, 30, C_WHITE);
+        gfx_fill_rect((int)lx + 1, (int)GROUND_Y - 34, 14, 9, C_RED);
+    }
+
+    if (arena_rows(0, 118)) {
+        gfx_text(16, 12, "DISCUS", 3, C_WHITE);
+        attempts_draw(&Q.att);
+        if (Q.ph == PH_SPIN) {
+            const float k = arena_clampf(fabsf(Q.rate) / 800.0f, 0.0f, 1.0f);
+            gfx_fill_rect(14, 50, 204, 16, C_DARK);
+            gfx_fill_rect(16, 52, (int)(200 * k), 12, k > 0.7f ? C_GREEN : (k > 0.35f ? C_YELLOW : C_ORANGE));
+            snprintf(buf, sizeof(buf), "%.1f TURNS", fabsf(Q.spin) / 360.0f);
+            gfx_text(16, 74, buf, 2, C_WHITE);
+            snprintf(buf, sizeof(buf), "%.0f S", fmaxf(0.0f, TIME_LIMIT - Q.t));
+            gfx_text(16, 96, buf, 2, Q.t > TIME_LIMIT - 3.0f ? C_RED : C_WHITE);
+        } else if (Q.ph == PH_FLIGHT) {
+            snprintf(buf, sizeof(buf), "%.1f M", Q.bx);
+            gfx_text(16, 56, buf, 3, C_YELLOW);
+        }
+    }
+    if (Q.ph == PH_SPIN) {
+        draw_dial(400, 310, 56);
+    }
+    if (Q.msg) {
+        gfx_text_c(240, 150, Q.msg, Q.ph == PH_SPIN ? 2 : 4, Q.msg_col);
+    }
+}
+
+static float result(void)
+{
+    return attempts_best(&Q.att);
+}
+
+const event_def_t ev_discus = {
+    .name = "DISCUS",
+    .how = {"SPIN AROUND FAST", "OR TURN THE BOARD", "TAP TO LET GO WHEN", "THE ARROW IS GREEN"},
+    .lower_better = false, .unit = "M", .pts_zero = 6.0f, .pts_ref = 52.0f,
+    .start = start, .update = update, .render = render, .result = result,
+};

@@ -42,4 +42,12 @@ int event_points(const event_def_t *ev, float perf);
 void event_format(const event_def_t *ev, float perf, char *buf, int len);
 
 extern const event_def_t ev_dash100;
+extern const event_def_t ev_longjump;
+extern const event_def_t ev_shotput;
+extern const event_def_t ev_javelin;
+extern const event_def_t ev_highjump;
+extern const event_def_t ev_run400;
+extern const event_def_t ev_hurdles;
+extern const event_def_t ev_discus;
+extern const event_def_t ev_polevault;
 extern const event_def_t ev_kayak;
