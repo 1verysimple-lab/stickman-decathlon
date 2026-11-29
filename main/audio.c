@@ -41,6 +41,35 @@ extern const uint8_t horn_wav_end[]     asm("_binary_horn_wav_end");
 extern const uint8_t count_wav_start[]  asm("_binary_321row_wav_start");
 extern const uint8_t count_wav_end[]    asm("_binary_321row_wav_end");
 
+extern const uint8_t bang_wav_start[] asm("_binary_bang_wav_start");
+extern const uint8_t bang_wav_end[]   asm("_binary_bang_wav_end");
+extern const uint8_t bell_wav_start[] asm("_binary_bell_wav_start");
+extern const uint8_t bell_wav_end[]   asm("_binary_bell_wav_end");
+extern const uint8_t cheer_wav_start[] asm("_binary_cheer_wav_start");
+extern const uint8_t cheer_wav_end[]   asm("_binary_cheer_wav_end");
+extern const uint8_t clack_wav_start[] asm("_binary_clack_wav_start");
+extern const uint8_t clack_wav_end[]   asm("_binary_clack_wav_end");
+extern const uint8_t fanfare_wav_start[] asm("_binary_fanfare_wav_start");
+extern const uint8_t fanfare_wav_end[]   asm("_binary_fanfare_wav_end");
+extern const uint8_t ooh_wav_start[] asm("_binary_ooh_wav_start");
+extern const uint8_t ooh_wav_end[]   asm("_binary_ooh_wav_end");
+extern const uint8_t rumble_wav_start[] asm("_binary_rumble_wav_start");
+extern const uint8_t rumble_wav_end[]   asm("_binary_rumble_wav_end");
+extern const uint8_t scrape_wav_start[] asm("_binary_scrape_wav_start");
+extern const uint8_t scrape_wav_end[]   asm("_binary_scrape_wav_end");
+extern const uint8_t splash_big_wav_start[] asm("_binary_splash_big_wav_start");
+extern const uint8_t splash_big_wav_end[]   asm("_binary_splash_big_wav_end");
+extern const uint8_t stroke_wav_start[] asm("_binary_stroke_wav_start");
+extern const uint8_t stroke_wav_end[]   asm("_binary_stroke_wav_end");
+extern const uint8_t thock_wav_start[] asm("_binary_thock_wav_start");
+extern const uint8_t thock_wav_end[]   asm("_binary_thock_wav_end");
+extern const uint8_t thud_wav_start[] asm("_binary_thud_wav_start");
+extern const uint8_t thud_wav_end[]   asm("_binary_thud_wav_end");
+extern const uint8_t whistle_wav_start[] asm("_binary_whistle_wav_start");
+extern const uint8_t whistle_wav_end[]   asm("_binary_whistle_wav_end");
+extern const uint8_t whoosh_wav_start[] asm("_binary_whoosh_wav_start");
+extern const uint8_t whoosh_wav_end[]   asm("_binary_whoosh_wav_end");
+
 typedef struct {
     const int16_t *pcm;
     int start, end, fade_start;  /* sample indices */
@@ -311,6 +340,20 @@ esp_err_t audio_init(i2c_master_bus_handle_t bus, int rev)
     load_clip(&s_clips[SND_HORN], horn_wav_start, horn_wav_end, 0.0f, 0.0f, 0.15f);
     /* Played untrimmed: the game's countdown timing is keyed to this file's word onsets. */
     load_clip(&s_clips[SND_COUNTDOWN], count_wav_start, count_wav_end, 0.0f, 0.0f, 0.05f);
+    load_clip(&s_clips[SND_BANG], bang_wav_start, bang_wav_end, 0.0f, 0.0f, 0.05f);
+    load_clip(&s_clips[SND_BELL], bell_wav_start, bell_wav_end, 0.0f, 0.0f, 0.15f);
+    load_clip(&s_clips[SND_CHEER], cheer_wav_start, cheer_wav_end, 0.0f, 0.0f, 0.3f);
+    load_clip(&s_clips[SND_CLACK], clack_wav_start, clack_wav_end, 0.0f, 0.0f, 0.02f);
+    load_clip(&s_clips[SND_FANFARE], fanfare_wav_start, fanfare_wav_end, 0.0f, 0.0f, 0.12f);
+    load_clip(&s_clips[SND_OOH], ooh_wav_start, ooh_wav_end, 0.0f, 0.0f, 0.15f);
+    load_clip(&s_clips[SND_RUMBLE], rumble_wav_start, rumble_wav_end, 0.0f, 0.0f, 0.15f);
+    load_clip(&s_clips[SND_SCRAPE], scrape_wav_start, scrape_wav_end, 0.0f, 0.0f, 0.08f);
+    load_clip(&s_clips[SND_SPLASH_BIG], splash_big_wav_start, splash_big_wav_end, 0.0f, 0.0f, 0.15f);
+    load_clip(&s_clips[SND_STROKE], stroke_wav_start, stroke_wav_end, 0.0f, 0.0f, 0.04f);
+    load_clip(&s_clips[SND_THOCK], thock_wav_start, thock_wav_end, 0.0f, 0.0f, 0.03f);
+    load_clip(&s_clips[SND_THUD], thud_wav_start, thud_wav_end, 0.0f, 0.0f, 0.05f);
+    load_clip(&s_clips[SND_WHISTLE], whistle_wav_start, whistle_wav_end, 0.0f, 0.0f, 0.06f);
+    load_clip(&s_clips[SND_WHOOSH], whoosh_wav_start, whoosh_wav_end, 0.0f, 0.0f, 0.05f);
     ESP_LOGI(TAG, "splash %d samples, horn %d samples",
              s_clips[SND_SPLASH].end - s_clips[SND_SPLASH].start, s_clips[SND_HORN].end - s_clips[SND_HORN].start);
 

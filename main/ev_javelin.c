@@ -121,7 +121,7 @@ static void release(void)
     J.flight_T = 1.0f + J.range / 30.0f;
     J.ph = PH_FLIGHT;
     J.t = 0.0f;
-    audio_tone(320.0f, 900.0f, 220, 0.5f);
+    audio_play_pitch(SND_WHOOSH, 0.7f, 1.15f);
     audio_set_water_level(0.35f);
     ESP_LOGI(TAG, "throw: peak %.2fg pw %.2f run %.1f -> v %.1f, %.0f deg, range %.1f, mark %.2f",
              J.rel_peak, pw, J.v, J.rel_v, J.rel_deg, J.range, J.mark);
@@ -186,7 +186,7 @@ static bool update(float dt, const ev_input_t *in)
             J.t = 0.0f;
             J.msg = "FOUL!";
             J.msg_col = C_RED;
-            audio_tone(240.0f, 120.0f, 300, 0.7f);
+            audio_play(SND_WHISTLE, 0.7f);
             board_vibrate(250);
         }
         J.cam = J.d;
@@ -215,7 +215,7 @@ static bool update(float dt, const ev_input_t *in)
         if (u >= 1.0f) {
             J.ph = PH_LAND;
             J.t = 0.0f;
-            audio_tone(140.0f, 60.0f, 140, 0.6f);
+            audio_play_pitch(SND_THUD, 0.9f, 1.3f);
             board_vibrate(70);
             static char buf[16];
             snprintf(buf, sizeof(buf), "%.2f M", J.mark);

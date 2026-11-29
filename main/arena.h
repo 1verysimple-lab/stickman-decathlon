@@ -124,6 +124,10 @@ typedef struct { float acc; } cue_approach_t;
 void cue_approach(cue_approach_t *a, float remaining, float range, float dt);
 
 
+/** Wheels-on-wood loop: retriggers the rumble clip with pitch and volume
+ *  following `speed01` (0..1). Keep one float per event for the timer. */
+void arena_rumble(float *timer, float speed01, float dt);
+
 /* ---- three attempts, best counts ---- */
 #define ATTEMPTS 3
 typedef struct {

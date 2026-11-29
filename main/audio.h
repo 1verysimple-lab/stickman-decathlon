@@ -8,6 +8,21 @@ typedef enum {
     SND_SPLASH,
     SND_HORN,
     SND_COUNTDOWN,   /* "3, 2, 1, ROW!" */
+    /* shared stadium sounds (game_sounds/) */
+    SND_BANG,        /* starter pistol */
+    SND_BELL,        /* last lap, judges */
+    SND_CHEER,       /* crowd: finish, record, good throw */
+    SND_CLACK,       /* skate pop, pedal stroke */
+    SND_FANFARE,     /* new record */
+    SND_OOH,         /* crowd groan: foul, wipeout */
+    SND_RUMBLE,      /* wheels on wood (retrigger ~1 s, pitch = speed) */
+    SND_SCRAPE,      /* rail hit, bail */
+    SND_SPLASH_BIG,  /* dive entry */
+    SND_STROKE,      /* swim stroke */
+    SND_THOCK,       /* arrow hits */
+    SND_THUD,        /* landings */
+    SND_WHISTLE,     /* foul, false start */
+    SND_WHOOSH,      /* throws, take-offs */
     SND_COUNT_
 } sound_t;
 

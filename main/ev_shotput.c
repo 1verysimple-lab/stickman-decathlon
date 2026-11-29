@@ -89,7 +89,7 @@ static void release(void)
     S.flight_T = 0.6f + S.range / 18.0f;
     S.ph = PH_FLIGHT;
     S.t = 0.0f;
-    audio_tone(200.0f, 520.0f, 160, 0.55f);
+    audio_play_pitch(SND_WHOOSH, 0.7f, 0.7f);
     board_haptic_rumble(160, 0.8f);
     ESP_LOGI(TAG, "push: peak %.2fg pw %.2f -> v %.1f, %.0f deg, %.2f m", S.rel_peak, pw, v, S.rel_deg, S.mark);
 }
@@ -146,7 +146,7 @@ static bool update(float dt, const ev_input_t *in)
             S.t = 0.0f;
             S.msg = "TIME! FOUL";
             S.msg_col = C_RED;
-            audio_tone(240.0f, 120.0f, 300, 0.7f);
+            audio_play(SND_WHISTLE, 0.7f);
             board_vibrate(250);
         }
         break;
@@ -168,7 +168,7 @@ static bool update(float dt, const ev_input_t *in)
         if (u >= 1.0f) {
             S.ph = PH_LAND;
             S.t = 0.0f;
-            audio_tone(110.0f, 50.0f, 160, 0.8f);
+            audio_play_pitch(SND_THUD, 0.9f, 0.75f);
             board_haptic_rumble(180, 1.0f);
             static char buf[16];
             snprintf(buf, sizeof(buf), "%.2f M", S.mark);

@@ -86,6 +86,7 @@ static struct {
     const char *msg;
     float msg_t;
     uint16_t msg_col;
+    float rumble_snd;
 } K;
 
 /* ---------- course ---------- */
@@ -202,7 +203,7 @@ static void ride(float dt, bool tap)
     if (fabsf(K.bal) >= 1.25f) {
         K.score = 0.0f;
         board_haptic_rumble(400, 1.0f);
-        audio_tone(260.0f, 70.0f, 400, 0.7f);
+        audio_play(SND_SCRAPE, 0.7f);
         end_run("WIPEOUT!", C_RED);
         return;
     }
@@ -213,7 +214,8 @@ static void ride(float dt, bool tap)
     K.v = fmaxf(K.x < 0.0f ? 1.5f : 0.5f, K.v + a * dt);
     K.x += K.v * cosf(th) * dt;
     K.h = course_h(K.x);
-    audio_set_water_level(arena_clampf(K.v / 14.0f, 0.0f, 1.0f) * 0.5f);   /* wheel roar */
+    audio_set_water_level(arena_clampf(K.v / 14.0f, 0.0f, 1.0f) * 0.2f);   /* wind */
+    arena_rumble(&K.rumble_snd, K.v / 14.0f, dt);   /* wheels */
 
     /* pop: tap the screen near the lip (keeps the board steady for the air tricks) */
     const float to_lip = LIP_X - K.x;
@@ -228,7 +230,7 @@ static void ride(float dt, bool tap)
         K.pop_q = (to_lip >= 0.0f && to_lip <= POP_WIN) ? 1.0f - to_lip / POP_WIN * 0.7f : 0.0f;
         msg(K.pop_q > 0.8f ? "PERFECT POP!" : (K.pop_q > 0.0f ? "POP!" : "TOO EARLY"),
             K.pop_q > 0.8f ? C_GREEN : (K.pop_q > 0.0f ? C_YELLOW : C_ORANGE), 1.0f);
-        audio_tone(400.0f, 900.0f, 90, 0.5f);
+        audio_play(SND_CLACK, 0.8f);
     }
     if (K.x >= LIP_X) {
         /* airborne off the lip */
@@ -304,17 +306,19 @@ static void air(float dt)
         if (K.cur >= 0 && K.prog > 0.15f) {
             K.score = 0.0f;
             board_haptic_rumble(400, 1.0f);
-            audio_tone(220.0f, 70.0f, 400, 0.7f);
+            audio_play(SND_SCRAPE, 0.7f);
+            audio_play(SND_OOH, 0.4f);
             end_run("BAIL!", C_RED);
         } else if (d <= LAND_R) {
             K.score += 3.0f;
             board_haptic_rumble(150, 0.7f);
-            audio_tone(523.0f, 1046.0f, 200, 0.55f);
+            audio_play(SND_THUD, 0.8f);
+            audio_play(SND_CHEER, 0.45f);
             end_run("LANDED!", C_GREEN);
         } else {
             K.score *= 0.7f;
             board_haptic_rumble(220, 0.9f);
-            audio_tone(300.0f, 200.0f, 200, 0.5f);
+            audio_play_pitch(SND_THUD, 0.8f, 0.85f);
             end_run("SKETCHY", C_ORANGE);
         }
     }

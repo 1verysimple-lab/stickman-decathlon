@@ -98,7 +98,8 @@ static void shoot(void)
     A.ph = PH_FLIGHT;
     A.t = 0.0f;
     A.msg = NULL;
-    audio_tone(900.0f, 300.0f, 120, 0.6f);   /* twang */
+    audio_tone(900.0f, 300.0f, 80, 0.4f);   /* twang */
+    audio_play_pitch(SND_WHOOSH, 0.45f, 1.7f);
     static const uint16_t p[] = {40};
     board_haptic_pattern(p, 1, 1.0f);
 }
@@ -187,16 +188,18 @@ static bool update(float dt, const ev_input_t *in)
             if (s == 10) {
                 snprintf(buf, sizeof(buf), "BULLSEYE!");
                 A.msg_col = C_GOLD;
-                audio_tone(1046.5f, 2093.0f, 260, 0.6f);
+                audio_play_pitch(SND_THOCK, 0.8f, 1.25f);
+                audio_tone(1046.5f, 2093.0f, 200, 0.4f);
+                audio_play(SND_CHEER, 0.4f);
                 board_vibrate(150);
             } else if (s == 0) {
                 snprintf(buf, sizeof(buf), "MISS");
                 A.msg_col = C_RED;
-                audio_tone(200.0f, 120.0f, 200, 0.5f);
+                audio_play(SND_OOH, 0.4f);
             } else {
                 snprintf(buf, sizeof(buf), "%d", s);
                 A.msg_col = s >= 7 ? C_GREEN : C_WHITE;
-                audio_tone(160.0f, 90.0f, 90, 0.6f);   /* thunk */
+                audio_play_pitch(SND_THOCK, 0.7f, 0.9f + 0.03f * s);
                 board_vibrate(60);
             }
             A.msg = buf;

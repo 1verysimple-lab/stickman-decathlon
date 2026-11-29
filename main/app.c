@@ -180,8 +180,13 @@ static void finish_event(void)
         A.deca_done[A.ev] = true;
     }
     if (A.rank == 0) {
-        audio_tone(523.25f, 1046.5f, 300, 0.55f);
+        audio_play(SND_FANFARE, 0.6f);
+        audio_play(SND_CHEER, 0.5f);
         board_vibrate(200);
+    } else if (A.perf < 0.0f) {
+        audio_play(SND_OOH, 0.55f);
+    } else if (A.pts >= 850) {
+        audio_play(SND_CHEER, 0.45f);
     }
     ESP_LOGI(TAG, "%s: perf %.2f -> %d pts (rank %d)", ev->name, A.perf, A.pts, A.rank);
     go(SC_RESULT);
@@ -266,6 +271,7 @@ static void update(float dt)
                     }
                     A.deca_rank = scores_submit(EV_COUNT, (float)A.deca_total, A.deca_total, "YOU");
                     audio_play(SND_HORN, 0.5f);
+                    audio_play(SND_CHEER, 0.6f);
                     go(SC_SUMMARY);
                 }
             } else if (hit(R_LEFT)) {

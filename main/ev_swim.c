@@ -38,6 +38,7 @@ static struct {
     struct { float T, d, fin; uint16_t col; float lane; } rv[NRIVAL];
     struct { float x, y, life; } bub[NBUB];
     int bub_i;
+    int walls_heard;
     float bub_t;
     const char *msg;
     float msg_t;
@@ -91,7 +92,7 @@ static bool update(float dt, const ev_input_t *in)
             W.ph = PH_SWIM;
             W.t = 0.0f;
             msg("GO!", C_GREEN, 0.8f);
-            audio_tone(1500.0f, 1500.0f, 200, 0.7f);
+            audio_play(SND_BANG, 0.9f);
             board_vibrate(120);
             audio_set_water_level(0.25f);
         }
@@ -111,7 +112,7 @@ static bool update(float dt, const ev_input_t *in)
                 W.lap = lap;
                 if (W.lap == LAPS - 1) {
                     msg("LAST LAP!", C_GOLD, 1.0f);
-                    audio_tone(1320.0f, 1320.0f, 300, 0.6f);   /* the bell */
+                    audio_play(SND_BELL, 0.7f);
                 } else if (W.lap < LAPS) {
                     static char buf[24];
                     snprintf(buf, sizeof(buf), "LAP %d", W.lap + 1);
@@ -141,7 +142,19 @@ static bool update(float dt, const ev_input_t *in)
                 W.bub[W.bub_i].life = 0.6f;
                 W.bub_i = (W.bub_i + 1) % NBUB;
             }
-            W.stroke_ph += dt * (3.0f + ringball_speed(&W.b) / 60.0f);
+            {
+                const float sp = ringball_speed(&W.b);
+                const float before = W.stroke_ph;
+                W.stroke_ph += dt * (3.0f + sp / 60.0f);
+                /* a hand hits the water every half arm turn */
+                if (sp > 30.0f && floorf(W.stroke_ph / 3.14159f) != floorf(before / 3.14159f)) {
+                    audio_play_pitch(SND_STROKE, 0.2f + 0.25f * fminf(1.0f, sp / 250.0f), 0.9f + arena_frand() * 0.2f);
+                }
+                if (W.b.wall_hits != W.walls_heard) {
+                    W.walls_heard = W.b.wall_hits;
+                    audio_play_pitch(SND_STROKE, 0.6f, 0.6f);   /* thump into the wall */
+                }
+            }
         } else {
             W.race_t += dt;   /* rivals keep swimming in */
             if ((W.t > 1.0f && (in->tap || in->btn_ai || in->btn_boot)) || W.t > 4.0f) {

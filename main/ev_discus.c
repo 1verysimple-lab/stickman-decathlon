@@ -77,7 +77,7 @@ static void foul(const char *why)
     Q.t = 0.0f;
     Q.msg = why;
     Q.msg_col = C_RED;
-    audio_tone(240.0f, 120.0f, 300, 0.7f);
+    audio_play(SND_WHISTLE, 0.7f);
     board_vibrate(250);
 }
 
@@ -95,7 +95,7 @@ static void release(void)
     Q.flight_T = 1.2f + Q.mark / 30.0f;
     Q.ph = PH_FLIGHT;
     Q.t = 0.0f;
-    audio_tone(400.0f, 1100.0f, 240, 0.5f);
+    audio_play_pitch(SND_WHOOSH, 0.7f, 0.9f);
     board_haptic_rumble(200, 0.8f);
     ESP_LOGI(TAG, "release: %.0f deg turned, rate %.0f dps (pw %.2f), sector err %.0f -> %.2f m",
              Q.spin, Q.rate, pw, err, Q.mark);
@@ -157,7 +157,7 @@ static bool update(float dt, const ev_input_t *in)
         if (u >= 1.0f) {
             Q.ph = PH_LAND;
             Q.t = 0.0f;
-            audio_tone(140.0f, 60.0f, 140, 0.6f);
+            audio_play_pitch(SND_THUD, 0.9f, 1.0f);
             board_vibrate(70);
             audio_set_water_level(0.3f);
             static char buf[16];

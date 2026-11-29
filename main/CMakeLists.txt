@@ -1,6 +1,7 @@
 idf_component_register(SRCS "ev_swim.c" "ev_skate.c" "ev_diving.c" "replay.c" "ev_archery.c" "ev_discus.c" "ev_cycle.c" "ev_shotput.c" "ev_javelin.c" "arena.c" "app.c" "ev_dash.c" "scores.c" "events.c" "stickman.c" "motion.c" "main.c" "board.c" "gfx.c" "game.c" "audio.c" "storage.c" "net.c"
                        INCLUDE_DIRS "."
-                       EMBED_FILES "../splash.wav" "../horn.wav" "../321row.wav")
+                       EMBED_FILES "../splash.wav" "../horn.wav" "../321row.wav"
+                       "../game_sounds/bang.wav" "../game_sounds/bell.wav" "../game_sounds/cheer.wav" "../game_sounds/clack.wav" "../game_sounds/fanfare.wav" "../game_sounds/ooh.wav" "../game_sounds/rumble.wav" "../game_sounds/scrape.wav" "../game_sounds/splash_big.wav" "../game_sounds/stroke.wav" "../game_sounds/thock.wav" "../game_sounds/thud.wav" "../game_sounds/whistle.wav" "../game_sounds/whoosh.wav")
 
 # ---- Sprites: art/*.png -> generated sprites.c/.h on every build ----
 # Format: file.png:scale[:name=x][:recolor=FROM>TO]. The art is drawn at 3x; scale

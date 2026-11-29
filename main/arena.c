@@ -273,6 +273,19 @@ void ringball_draw_ball(const ringball_t *b, uint16_t col)
     gfx_fill_circle(b->x, b->y, RING_BALL, col);
 }
 
+void arena_rumble(float *timer, float speed01, float dt)
+{
+    *timer -= dt;
+    if (speed01 < 0.05f) {
+        return;
+    }
+    if (*timer <= 0.0f) {
+        const float pitch = 0.7f + 0.6f * arena_clampf(speed01, 0.0f, 1.0f);
+        audio_play_pitch(SND_RUMBLE, 0.15f + 0.3f * speed01, pitch);
+        *timer = 0.9f / pitch;   /* overlaps the clip's fade-out */
+    }
+}
+
 /* ---------- action cues ---------- */
 
 #define NQ 8

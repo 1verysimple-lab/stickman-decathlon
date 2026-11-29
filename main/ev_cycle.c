@@ -80,7 +80,7 @@ static struct {
     float gust;
     int lap;
     bool bend;
-    float rumble_t;
+    float rumble_t, rumble_snd;
     float fin;
     int edge_hits;
     bool on_edge;
@@ -240,7 +240,7 @@ static void pedal_stroke(int side)
     const float eff = (0.3f + 0.7f * s) * fmaxf(0.0f, 1.0f - powf(C.v / VCAP, 3.0f));
     C.pull += K_PEDAL * pw * eff * (1.0f + 0.02f * C.combo);
     C.pull_rate = C.pull / (0.5f - 0.3f * s);
-    audio_tone(150.0f, 95.0f, 40, 0.2f);         /* chain clunk */
+    audio_play_pitch(SND_CLACK, 0.3f + 0.2f * pw, 0.75f + 0.4f * s);   /* chain / gear click */
     C.last_stroke = C.race_t;
     C.clicked = false;
     C.side = side;
@@ -320,7 +320,7 @@ static bool update(float dt, const ev_input_t *in)
             C.ph = PH_RIDE;
             C.t = 0.0f;
             msg("GO! SLOW HEAVY STROKES", C_GREEN, 1.6f);
-            audio_tone(1500.0f, 1500.0f, 220, 0.7f);
+            audio_play(SND_BANG, 0.9f);
             board_vibrate(120);
         }
         break;
@@ -385,7 +385,7 @@ static bool update(float dt, const ev_input_t *in)
                 msg(outside ? "RAIL!" : "APRON!", C_RED, 0.6f);
                 static const uint16_t p[] = {70, 40, 70};
                 board_haptic_pattern(p, 3, 1.0f);
-                audio_tone(outside ? 220.0f : 160.0f, 120.0f, 120, 0.4f);
+                audio_play(outside ? SND_SCRAPE : SND_THUD, 0.6f);
             } else if (C.v > BEND_MIN) {
                 C.v = fmaxf(BEND_MIN, C.v * expf(-dt * 0.35f));
             }
@@ -393,6 +393,7 @@ static bool update(float dt, const ev_input_t *in)
             C.on_edge = false;
         }
 
+        arena_rumble(&C.rumble_snd, C.v / VTOP, dt);
         if (C.v > C.vmax) {
             C.vmax = C.v;
         }
@@ -416,7 +417,7 @@ static bool update(float dt, const ev_input_t *in)
             C.lap = lap;
             if (C.lap == LAPS - 1) {
                 msg("LAST LAP!", C_GOLD, 1.0f);
-                audio_tone(1320.0f, 1320.0f, 300, 0.6f);
+                audio_play(SND_BELL, 0.7f);
             } else if (C.lap < LAPS) {
                 static char buf[16];
                 snprintf(buf, sizeof(buf), "LAP %d", C.lap + 1);

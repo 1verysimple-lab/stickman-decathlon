@@ -211,7 +211,7 @@ static void enter_water(void)
     V.score = fmaxf(0.0f, V.score + V.entry_bonus);
     const float s = V.smack ? 1.6f : (V.entry_bonus > 3.0f ? 0.35f : 1.0f);
     splash(s);
-    audio_play_pitch(SND_SPLASH, V.entry_bonus > 3.0f ? 0.4f : 1.0f, V.entry_bonus > 3.0f ? 1.25f : 0.85f);
+    audio_play_pitch(SND_SPLASH_BIG, V.entry_bonus > 3.0f ? 0.45f : 1.0f, V.smack ? 0.8f : (V.entry_bonus > 3.0f ? 1.3f : 1.0f));
     board_haptic_rumble(V.smack ? 400 : 200, V.smack ? 1.0f : 0.6f);
     audio_set_water_level(0.0f);
     /* three judges, each with their own opinion */
@@ -263,7 +263,7 @@ static void trick_update(float dt)
             V.score = fmaxf(0.0f, V.score - 2.0f);
             V.rot_base += TRICKS[V.cur].rot * V.prog;   /* stuck at an awkward angle */
             msg("BROKEN -2", C_RED, 0.8f);
-            audio_tone(220.0f, 140.0f, 160, 0.5f);
+            audio_play(SND_OOH, 0.35f);
             board_vibrate(150);
         }
         V.cur = in;
@@ -313,7 +313,7 @@ static bool update(float dt, const ev_input_t *in)
             V.ph = PH_AIR;
             V.t = 0.0f;
             V.msg = NULL;
-            audio_tone(300.0f, 700.0f, 160, 0.5f);
+            audio_play(SND_WHOOSH, 0.6f);
             board_vibrate(60);
         }
         break;

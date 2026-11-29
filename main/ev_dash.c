@@ -261,7 +261,7 @@ static bool update(float dt, const ev_input_t *in)
         if (jumped) {
             D.false_starts++;
             board_vibrate(220);
-            audio_tone(240.0f, 120.0f, 260, 0.7f);
+            audio_play(SND_WHISTLE, 0.7f);
             if (D.false_starts >= 2) {
                 D.dq = true;
                 D.ph = PH_DONE;
@@ -283,7 +283,7 @@ static bool update(float dt, const ev_input_t *in)
             D.race_t = 0.0f;
             D.strides0 = motion_stride_count();
             msg("GO!", C_GREEN, 0.8f);
-            audio_tone(1500.0f, 180.0f, 110, 0.9f);
+            audio_play(SND_BANG, 0.9f);
             board_vibrate(120);
             audio_set_water_level(0.25f);
         }
