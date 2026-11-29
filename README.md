@@ -1,0 +1,45 @@
+# Stickman Decathlon
+
+Ten motion-controlled stickman events for the Espressif **ESP-Mosaico (ESP32-S31)**: shake, tilt, punch and spin the board through sprints, throws, a 50 m dive, a velodrome and a kayak duel. You pick your nation, your anthem plays when you win, every event has replays, and there's an optional online leaderboard.
+
+**Play it:** https://1verysimple-lab.github.io/stickman-decathlon/ (flash it from Chrome or Edge).
+
+| # | Event | Control |
+|---|---|---|
+| 1 | 100 m dash | shake |
+| 2 | Cycling 750 m | rhythm tilt on the straights, lean in the bends |
+| 3 | Shot put | tilt to aim, push |
+| 4 | Discus | shake to spin, punch on the buzz |
+| 5 | Swim 200 m | tilt the swimmer around the pool |
+| 6 | High diving | roll the ball into trick circles |
+| 7 | Hammer throw | roll the ball around the ring, tap in the green |
+| 8 | Javelin | rhythm run-up, aim, thrust |
+| 9 | Archery | steady the sway, tap to shoot |
+| 10 | Kayak 200 m | tilt left / right in rhythm |
+
+## Build
+
+ESP-IDF v6.1.1.
+
+```sh
+idf.py build
+./flash.ps1          # Windows helper: resets into download mode and flashes on the right COM port
+python tools/release.py   # copy the build to docs/firmware for the web flasher
+```
+
+## Layout
+
+- `main/`: the game. `app.c` holds the menus. There's one `ev_*.c` per event, plus the shared code: `arena.c`, `stickman.c`, `rewind.c` (replays), `countries.c` (flags and anthems), `online.c` (Wi-Fi sync).
+- `anthems/`: anthem MIDIs, converted at build time by `tools/midi2tune.py`.
+- `server/`: the leaderboard API (Cloudflare Worker + D1).
+- `docs/`: the GitHub Pages site and web flasher.
+
+**Flash layout** (16 MB): NVS at 0x9000 holds records, athletes and Wi-Fi details. It never moves, so updates keep them. The flash also holds two 3 MB app slots and a 256 KB `lb` NVS partition for the leaderboard cache.
+
+## Credits
+
+- **Anthem melodies:** ["National anthems of the world"](https://github.com/Maicarons/openttd-national-anthem-1) by Maicarons, CC BY 4.0. They're reduced to a chiptune melody and bass, and shortened.
+- **Web flashing:** [ESP Web Tools](https://github.com/esphome/esp-web-tools) and [esptool-js](https://github.com/espressif/esptool-js).
+- **Flags on the website:** [flag-icons](https://github.com/lipis/flag-icons).
+
+Sound effects and kayak art are original, made for this game. Stickman Decathlon is an original fan-made game and isn't affiliated with Espressif.

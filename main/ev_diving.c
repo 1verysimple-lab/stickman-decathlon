@@ -561,6 +561,7 @@ static float result(void)
 }
 
 const event_def_t ev_diving = {
+    .key = "dive", .rules = 1,
     .state = &V, .state_size = sizeof(V),
     .name = "HIGH DIVING",
     .how = {"TILT TO ROLL THE BALL", "HOLD IT IN A CIRCLE", "FOR THAT TRICK, THEN", "END IN THE ENTRY RING"},

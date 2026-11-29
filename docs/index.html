@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stickman Decathlon</title>
+  <meta name="description" content="Ten motion-controlled stickman events for the Espressif ESP-Mosaico (ESP32-S31). Flash it from your browser and race the world.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flag-icons@7.2.3/css/flag-icons.min.css">
+  <link rel="stylesheet" href="style.css">
+  <script src="config.js"></script>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
+</head>
+<body>
+<header class="hero">
+  <nav>
+    <span class="logo">STICKMAN<b>DECATHLON</b></span>
+    <span class="links"><a href="#events">Events</a><a href="#board">Leaderboard</a><a href="#install">Install</a></span>
+  </nav>
+  <div class="hero-inner">
+    <div>
+      <p class="kicker">ESP-Mosaico · ESP32-S31</p>
+      <h1>Ten events.<br>One stickman.<br><span>Move the board.</span></h1>
+      <p class="lead">Shake, tilt, punch and spin your Mosaico through a full decathlon: sprints, throws, a 50&nbsp;m dive, a velodrome and a kayak duel. Pick your nation, hear your anthem when you win, and sync your records with the world.</p>
+      <p class="cta"><a class="btn" href="#install">Install in your browser</a><a class="btn ghost" href="#board">See the records</a></p>
+    </div>
+    <svg class="runner" viewBox="0 0 200 220" aria-hidden="true">
+      <g stroke-linecap="round" fill="none">
+        <path class="ribbon" d="M86 38 C 66 34, 56 42, 38 36" stroke="#e53935" stroke-width="5"/>
+        <circle cx="96" cy="40" r="15" fill="#fff" stroke="none"/>
+        <path d="M86 34 L106 30" stroke="#e53935" stroke-width="6"/>
+        <path d="M96 58 L84 120" stroke="#ffd63c" stroke-width="13"/>
+        <path d="M94 66 L66 92 L84 110" stroke="#c9a52e" stroke-width="8"/>
+        <path d="M94 66 L124 82 L140 60" stroke="#ffd63c" stroke-width="8"/>
+        <path d="M84 120 L58 150 L36 140" stroke="#c9a52e" stroke-width="10"/>
+        <path d="M84 120 L118 150 L112 196" stroke="#ffd63c" stroke-width="10"/>
+      </g>
+      <path d="M20 205 H190" stroke="#ffffff22" stroke-width="3"/>
+    </svg>
+  </div>
+</header>
+
+<main>
+<section id="events">
+  <h2>The ten events</h2>
+  <div class="grid" id="event-grid"></div>
+</section>
+
+<section id="board">
+  <h2>World records</h2>
+  <p class="sub" id="board-note">Records from every Mosaico that has synced. The board only turns Wi-Fi on when its owner taps SYNC.</p>
+  <div class="tabs" id="tabs"></div>
+  <div class="board-wrap">
+    <table class="board"><thead><tr><th>#</th><th>Athlete</th><th>Nation</th><th class="r">Result</th></tr></thead><tbody id="rows"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody></table>
+    <aside class="nations"><h3>Best per nation</h3><ol id="nations"></ol></aside>
+  </div>
+</section>
+
+<section id="install">
+  <h2>Install on your Mosaico</h2>
+  <div class="install">
+    <ol class="steps">
+      <li><b>Use Chrome or Edge</b> on a computer (browser flashing needs WebSerial).</li>
+      <li><b>Put the board in download mode:</b> hold <kbd>BOOT</kbd>, tap <kbd>POWER</kbd>, let go of <kbd>BOOT</kbd>. The screen stays dark.<br><span class="muted">The Mosaico's USB port changes identity between the game and download mode, so the browser can't switch it over by itself.</span></li>
+      <li><b>Plug in USB-C</b>, press the button below and pick the <i>USB JTAG/serial</i> or <i>ESP32-S31</i> port.</li>
+      <li>When it says done, tap <kbd>POWER</kbd> (or replug) to start the game.</li>
+    </ol>
+    <div class="flash-box">
+      <esp-web-install-button manifest="firmware/manifest.json">
+        <button slot="activate" class="btn big">Install Stickman Decathlon</button>
+        <span slot="unsupported">Your browser can't flash over USB. Use Chrome or Edge on a computer, or download the files below.</span>
+        <span slot="not-allowed">Browser flashing needs a secure (https) page.</span>
+      </esp-web-install-button>
+      <p class="muted small" id="fw-version">Firmware</p>
+      <p class="small">Updating keeps your records, athletes and Wi-Fi: only the game itself is rewritten.</p>
+      <p class="small">Trouble? Try the <a href="flash.html">fallback flasher</a> (lets you turn off the fast "stub" loader).</p>
+    </div>
+  </div>
+  <details class="manual">
+    <summary>Manual flashing (esptool)</summary>
+    <p>Update, keeping your saves:</p>
+    <pre>esptool --chip esp32s31 write-flash 0x2000 bootloader.bin 0x8000 partition-table.bin 0x10000 ota_data_initial.bin 0x20000 stickman-decathlon.bin</pre>
+    <p>Clean install (wipes records and athletes): <code>esptool --chip esp32s31 write-flash 0x2000 stickman-decathlon-full.bin</code></p>
+    <p class="files">
+      <a href="firmware/bootloader.bin">bootloader.bin</a>
+      <a href="firmware/partition-table.bin">partition-table.bin</a>
+      <a href="firmware/ota_data_initial.bin">ota_data_initial.bin</a>
+      <a href="firmware/stickman-decathlon.bin">stickman-decathlon.bin</a>
+      <a href="firmware/stickman-decathlon-full.bin">stickman-decathlon-full.bin</a>
+    </p>
+  </details>
+</section>
+
+<section id="online">
+  <h2>Going online</h2>
+  <div class="cols">
+    <div><h3>Offline first</h3><p>Wi-Fi is off while you play. In <i>Settings → Online</i> pick your network, type the password on the touch keyboard and tap <b>SYNC NOW</b>. The board connects, swaps records, and switches the radio off again.</p></div>
+    <div><h3>Race the records</h3><p>Before each event choose <b>MY PB</b>, <b>NATION</b>, <b>REGION</b> or <b>WORLD</b>. Rivals pace themselves on that record, throws show a gold record line, and the kayak picks the matching rival level.</p></div>
+    <div><h3>No personal data</h3><p>A sync sends your 8-letter athlete tag, nation, the event and your result, plus a random board id. No names, emails or locations. Signed per board, rate limited and sanity checked.</p></div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <p>Anthem melodies: <a href="https://github.com/Maicarons/openttd-national-anthem-1">“National anthems of the world”</a> by Maicarons, CC BY 4.0, reduced to chiptune melody + bass.
+  Flashing by <a href="https://github.com/esphome/esp-web-tools">ESP Web Tools</a>. Flags by <a href="https://github.com/lipis/flag-icons">flag-icons</a>.</p>
+  <p class="muted">Stickman Decathlon is an original fan-made game for the ESP-Mosaico. Not affiliated with Espressif.</p>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,733 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/event_groups.h"
+#include "esp_log.h"
+#include "esp_wifi.h"
+#include "esp_event.h"
+#include "esp_netif.h"
+#include "esp_http_client.h"
+#include "esp_crt_bundle.h"
+#include "esp_heap_caps.h"
+#include "esp_random.h"
+#include "esp_app_desc.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+#include "sha256.h"
+#include "scores.h"
+#include "countries.h"
+#include "players.h"
+#include "online.h"
+
+static const char *TAG = "online";
+
+/* The leaderboard server (Cloudflare Worker, see server/). Empty = not set up
+ * yet: the sync screen says so instead of trying. Override at build time with
+ * -DONLINE_API=... or per board in NVS ("net"/"api"). */
+#ifndef ONLINE_API
+#define ONLINE_API ""
+#endif
+
+#define CONNECT_TIMEOUT_MS 15000
+#define HTTP_TIMEOUT_MS    10000
+#define RESP_MAX           6144
+#define POW_BITS           18
+#define TASK_STACK         12288   /* internal RAM: the task writes NVS */
+
+/* ---------- cache layout (lb partition) ---------- */
+
+typedef struct {
+    float perf;
+    char tag[9];
+    char cc[3];
+} rec_t;
+
+typedef struct {
+    char key[8];
+    uint8_t rules, nw, nn, nr;
+    rec_t world[3];
+    rec_t nation[PLAYER_MAX];   /* cc inside rec_t says which nation */
+    rec_t region[PLAYER_MAX];   /* cc = a country of that region (for the name) */
+} lb_event_t;
+
+typedef struct {
+    uint32_t magic, fetched;
+    uint8_t n;
+    lb_event_t ev[EV_COUNT];
+} lb_cache_t;
+
+#define LB_MAGIC 0x4C424331u   /* "LBC1" */
+
+/* ---------- state ---------- */
+
+static struct {
+    volatile online_state_t st;
+    const char *volatile msg;
+    volatile float prog;
+    volatile bool cancel;
+    char ssid[33], pass[65];
+    char api[96];
+    char dev_id[33], dev_key[65];
+    uint32_t last_sync;
+    wifi_ap_t aps[12];
+    volatile int naps;
+    lb_cache_t *cache;           /* PSRAM */
+    bool cache_ok;
+    /* job */
+    bool job_sync;
+    EventGroupHandle_t eg;
+    esp_netif_t *netif;
+    int retries;
+    esp_event_handler_instance_t h_wifi, h_ip;
+    char *resp;                  /* PSRAM */
+    int resp_len;
+} O;
+
+#define BIT_UP   BIT0
+#define BIT_FAIL BIT1
+
+/* ---------- regions (same table as the server) ---------- */
+
+static const struct { const char *cc, *region; } s_regions[] = {
+    {"se", "nordic"}, {"no", "nordic"}, {"dk", "nordic"}, {"fi", "nordic"}, {"is", "nordic"}, {"ee", "nordic"},
+    {"gb", "europe"}, {"de", "europe"}, {"fr", "europe"}, {"it", "europe"}, {"es", "europe"}, {"nl", "europe"},
+    {"be", "europe"}, {"pl", "europe"}, {"pt", "europe"}, {"ie", "europe"}, {"at", "europe"}, {"hu", "europe"},
+    {"ua", "europe"}, {"gr", "europe"}, {"tr", "europe"},
+    {"us", "americas"}, {"ca", "americas"}, {"mx", "americas"}, {"br", "americas"}, {"ar", "americas"},
+    {"jp", "asiapac"}, {"kr", "asiapac"}, {"cn", "asiapac"}, {"in", "asiapac"}, {"au", "asiapac"},
+};
+
+const char *online_region_of(const char *cc)
+{
+    for (size_t i = 0; cc && i < sizeof(s_regions) / sizeof(s_regions[0]); i++) {
+        if (!strcmp(s_regions[i].cc, cc)) {
+            return s_regions[i].region;
+        }
+    }
+    return NULL;
+}
+
+const char *online_region_name(const char *cc)
+{
+    const char *r = online_region_of(cc);
+    if (!r) {
+        return "REGION";
+    }
+    return !strcmp(r, "nordic") ? "NORDIC" : !strcmp(r, "europe") ? "EUROPE" : !strcmp(r, "americas") ? "AMERICAS" : "ASIA-PACIFIC";
+}
+
+/* ---------- NVS ---------- */
+
+static void load_str(nvs_handle_t h, const char *k, char *out, size_t n)
+{
+    size_t len = n;
+    if (nvs_get_str(h, k, out, &len) != ESP_OK) {
+        out[0] = 0;
+    }
+}
+
+static void save_net(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("net", NVS_READWRITE, &h) != ESP_OK) {
+        return;
+    }
+    nvs_set_str(h, "ssid", O.ssid);
+    nvs_set_str(h, "pass", O.pass);
+    nvs_set_str(h, "id", O.dev_id);
+    nvs_set_str(h, "key", O.dev_key);
+    nvs_set_u32(h, "last", O.last_sync);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+static void load_cache(void)
+{
+    O.cache_ok = false;
+    nvs_handle_t h;
+    if (nvs_open_from_partition("lb", "lb", NVS_READONLY, &h) != ESP_OK) {
+        return;
+    }
+    size_t len = sizeof(lb_cache_t);
+    if (nvs_get_blob(h, "c", O.cache, &len) == ESP_OK && len == sizeof(lb_cache_t) && O.cache->magic == LB_MAGIC) {
+        O.cache_ok = true;
+    }
+    nvs_close(h);
+}
+
+static bool save_cache(const lb_cache_t *c)
+{
+    /* one NVS blob write is atomic: power loss keeps the old cache */
+    nvs_handle_t h;
+    if (nvs_open_from_partition("lb", "lb", NVS_READWRITE, &h) != ESP_OK) {
+        return false;
+    }
+    const bool ok = nvs_set_blob(h, "c", c, sizeof(*c)) == ESP_OK && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    return ok;
+}
+
+void online_init(void)
+{
+    memset(&O, 0, sizeof(O));
+    O.cache = heap_caps_calloc(1, sizeof(lb_cache_t), MALLOC_CAP_SPIRAM);
+    O.eg = xEventGroupCreate();
+    if (nvs_flash_init_partition("lb") != ESP_OK) {
+        nvs_flash_erase_partition("lb");
+        nvs_flash_init_partition("lb");
+    }
+    nvs_handle_t h;
+    if (nvs_open("net", NVS_READONLY, &h) == ESP_OK) {
+        load_str(h, "ssid", O.ssid, sizeof(O.ssid));
+        load_str(h, "pass", O.pass, sizeof(O.pass));
+        load_str(h, "id", O.dev_id, sizeof(O.dev_id));
+        load_str(h, "key", O.dev_key, sizeof(O.dev_key));
+        load_str(h, "api", O.api, sizeof(O.api));
+        nvs_get_u32(h, "last", &O.last_sync);
+        nvs_close(h);
+    }
+    if (!O.api[0]) {
+        snprintf(O.api, sizeof(O.api), "%s", ONLINE_API);
+    }
+    if (O.cache) {
+        load_cache();
+    }
+    /* SHA-256 self-test ("abc") so a broken hash never signs garbage */
+    uint8_t d[32];
+    char hx[65];
+    sd_sha256("abc", 3, d);
+    sd_hex32(d, hx);
+    if (strcmp(hx, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")) {
+        ESP_LOGE(TAG, "sha256 self-test FAILED: %s", hx);
+    }
+    ESP_LOGI(TAG, "wifi '%s', device %s, cache %s, api '%s'", O.ssid, O.dev_id[0] ? "registered" : "new",
+             O.cache_ok ? "yes" : "no", O.api);
+}
+
+online_state_t online_state(void) { return O.st; }
+const char *online_msg(void) { return O.msg ? O.msg : ""; }
+float online_progress(void) { return O.prog; }
+void online_cancel(void) { O.cancel = true; }
+const char *online_ssid(void) { return O.ssid; }
+uint32_t online_last_sync(void) { return O.last_sync; }
+bool online_server_configured(void) { return O.api[0] != 0; }
+const char *online_api(void) { return O.api; }
+bool online_have_cache(void) { return O.cache_ok; }
+int online_scan_count(void) { return O.naps; }
+const wifi_ap_t *online_scan_ap(int i) { return (i >= 0 && i < O.naps) ? &O.aps[i] : NULL; }
+
+void online_ack(void)
+{
+    if (O.st != ON_BUSY) {
+        O.st = ON_IDLE;
+        O.msg = NULL;
+    }
+}
+
+void online_set_wifi(const char *ssid, const char *pass)
+{
+    snprintf(O.ssid, sizeof(O.ssid), "%s", ssid);
+    snprintf(O.pass, sizeof(O.pass), "%s", pass);
+    save_net();
+}
+
+/* ---------- Wi-Fi bring-up / tear-down ---------- */
+
+static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        if (O.retries++ < 3 && !O.cancel) {
+            esp_wifi_connect();
+        } else {
+            xEventGroupSetBits(O.eg, BIT_FAIL);
+        }
+    } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        xEventGroupSetBits(O.eg, BIT_UP);
+    }
+}
+
+static bool wifi_up(void)
+{
+    static bool once;
+    if (!once) {
+        esp_netif_init();
+        esp_event_loop_create_default();
+        once = true;
+    }
+    ESP_LOGI(TAG, "wifi on: internal free %u, psram free %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    O.netif = esp_netif_create_default_wifi_sta();
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    if (esp_wifi_init(&cfg) != ESP_OK) {
+        esp_netif_destroy_default_wifi(O.netif);
+        O.netif = NULL;
+        return false;
+    }
+    esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL, &O.h_wifi);
+    esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL, &O.h_ip);
+    esp_wifi_set_mode(WIFI_MODE_STA);
+    return esp_wifi_start() == ESP_OK;
+}
+
+static void wifi_down(void)
+{
+    esp_wifi_disconnect();
+    esp_wifi_stop();
+    if (O.h_wifi) {
+        esp_event_handler_instance_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, O.h_wifi);
+        O.h_wifi = NULL;
+    }
+    if (O.h_ip) {
+        esp_event_handler_instance_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, O.h_ip);
+        O.h_ip = NULL;
+    }
+    esp_wifi_deinit();
+    if (O.netif) {
+        esp_netif_destroy_default_wifi(O.netif);
+        O.netif = NULL;
+    }
+    ESP_LOGI(TAG, "wifi off: internal free %u, psram free %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+}
+
+static bool wifi_connect(void)
+{
+    wifi_config_t wc = {0};
+    /* SSIDs may use all 32 bytes and passwords all 64 (no terminator needed) */
+    memcpy(wc.sta.ssid, O.ssid, strnlen(O.ssid, sizeof(wc.sta.ssid)));
+    memcpy(wc.sta.password, O.pass, strnlen(O.pass, sizeof(wc.sta.password)));
+    wc.sta.threshold.authmode = O.pass[0] ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_OPEN;
+    esp_wifi_set_config(WIFI_IF_STA, &wc);
+    xEventGroupClearBits(O.eg, BIT_UP | BIT_FAIL);
+    O.retries = 0;
+    esp_wifi_connect();
+    for (int waited = 0; waited < CONNECT_TIMEOUT_MS && !O.cancel; waited += 250) {
+        const EventBits_t b = xEventGroupWaitBits(O.eg, BIT_UP | BIT_FAIL, pdFALSE, pdFALSE, pdMS_TO_TICKS(250));
+        if (b & BIT_UP) {
+            return true;
+        }
+        if (b & BIT_FAIL) {
+            return false;
+        }
+        O.prog = 0.1f + 0.25f * waited / CONNECT_TIMEOUT_MS;
+    }
+    return false;
+}
+
+/* ---------- HTTP ---------- */
+
+static esp_err_t on_http(esp_http_client_event_t *e)
+{
+    if (e->event_id == HTTP_EVENT_ON_DATA && O.resp) {
+        const int room = RESP_MAX - 1 - O.resp_len;
+        const int n = e->data_len < room ? e->data_len : room;
+        if (n > 0) {
+            memcpy(O.resp + O.resp_len, e->data, n);
+            O.resp_len += n;
+            O.resp[O.resp_len] = 0;
+        }
+    }
+    return ESP_OK;
+}
+
+/* One request on a kept-alive client. Returns the HTTP status (0 = network error). */
+static int http(esp_http_client_handle_t c, esp_http_client_method_t m, const char *path, const char *body,
+                const char *sig)
+{
+    char url[160];
+    snprintf(url, sizeof(url), "%s%s", O.api, path);
+    esp_http_client_set_url(c, url);
+    esp_http_client_set_method(c, m);
+    esp_http_client_set_header(c, "Content-Type", "text/plain");
+    if (sig) {
+        esp_http_client_set_header(c, "X-Dev", O.dev_id);
+        esp_http_client_set_header(c, "X-Sig", sig);
+    } else {
+        esp_http_client_delete_header(c, "X-Dev");
+        esp_http_client_delete_header(c, "X-Sig");
+    }
+    esp_http_client_set_post_field(c, body, body ? (int)strlen(body) : 0);
+    O.resp_len = 0;
+    O.resp[0] = 0;
+    if (esp_http_client_perform(c) != ESP_OK) {
+        return 0;
+    }
+    return esp_http_client_get_status_code(c);
+}
+
+/* ---------- the sync ---------- */
+
+static bool pow_find(uint32_t t, uint32_t *nonce_out)
+{
+    /* SHA256("SDREG|t|nonce") must start with POW_BITS zero bits */
+    char buf[48];
+    uint8_t d[32];
+    const uint32_t start = esp_random();
+    for (uint32_t i = 0; i < 20000000u; i++) {
+        const uint32_t n = start + i;
+        const int len = snprintf(buf, sizeof(buf), "SDREG|%lu|%lu", (unsigned long)t, (unsigned long)n);
+        sd_sha256(buf, len, d);
+        if (d[0] == 0 && d[1] == 0 && (d[2] >> (24 - POW_BITS)) == 0) {
+            *nonce_out = n;
+            return true;
+        }
+        if ((i & 4095) == 0) {
+            if (O.cancel) {
+                return false;
+            }
+            vTaskDelay(1);   /* stay friendly to the other tasks on this core */
+        }
+    }
+    return false;
+}
+
+static void add_rec(rec_t *r, const char *perf, const char *tag, const char *cc)
+{
+    r->perf = strtof(perf, NULL);
+    snprintf(r->tag, sizeof(r->tag), "%s", tag);
+    for (char *p = r->tag; *p; p++) {
+        if (*p == '_') {
+            *p = ' ';   /* spaces in names travel as '_' */
+        }
+    }
+    snprintf(r->cc, sizeof(r->cc), "%s", cc);
+}
+
+/* Parse the server's reply (line based):
+ *   OK <accepted>
+ *   E <key> <rules>        then for that event:
+ *   W <perf> <tag> <cc>    world top 3
+ *   N <cc> <perf> <tag>    best of that nation
+ *   R <cc> <perf> <tag> <cc2>  best of the region that cc belongs to */
+static bool parse_reply(lb_cache_t *c)
+{
+    memset(c, 0, sizeof(*c));
+    lb_event_t *e = NULL;
+    char *save = NULL;
+    for (char *line = strtok_r(O.resp, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        char a[16], b[16], d[16], f[16];
+        if (line[0] == 'E' && sscanf(line, "E %7s %15s", a, b) == 2 && c->n < EV_COUNT) {
+            e = &c->ev[c->n++];
+            snprintf(e->key, sizeof(e->key), "%.7s", a);
+            e->rules = (uint8_t)atoi(b);
+        } else if (!e) {
+            continue;
+        } else if (line[0] == 'W' && sscanf(line, "W %15s %15s %15s", a, b, d) == 3 && e->nw < 3) {
+            add_rec(&e->world[e->nw++], a, b, d);
+        } else if (line[0] == 'N' && sscanf(line, "N %15s %15s %15s", a, b, d) == 3 && e->nn < PLAYER_MAX) {
+            add_rec(&e->nation[e->nn++], b, d, a);
+        } else if (line[0] == 'R' && sscanf(line, "R %15s %15s %15s %15s", a, b, d, f) == 4 && e->nr < PLAYER_MAX) {
+            add_rec(&e->region[e->nr], b, d, f);
+            /* remember which region by storing the asking cc in the spare byte of the tag? keep it simple:
+             * region records are matched by region of rec.cc */
+            e->nr++;
+        }
+    }
+    c->magic = LB_MAGIC;
+    return strncmp(O.resp, "OK", 2) == 0 || c->n > 0;
+}
+
+/* everyone's countries on this board, e.g. "se de" */
+static void my_countries(char *out, size_t n)
+{
+    out[0] = 0;
+    for (int i = 0; i < PLAYER_MAX; i++) {
+        const player_t *p = player_get(i);
+        if (p && p->name[0] && p->country < g_country_count) {
+            const char *cc = g_countries[p->country].code;
+            if (!strstr(out, cc)) {
+                strncat(out, cc, n - strlen(out) - 1);
+                strncat(out, " ", n - strlen(out) - 1);
+            }
+        }
+    }
+}
+
+static bool do_sync(void)
+{
+    bool ok = false;
+    lb_cache_t *fresh = heap_caps_calloc(1, sizeof(lb_cache_t), MALLOC_CAP_SPIRAM);
+    char *body = heap_caps_malloc(4096, MALLOC_CAP_SPIRAM);
+    O.resp = heap_caps_malloc(RESP_MAX, MALLOC_CAP_SPIRAM);
+    if (!fresh || !body || !O.resp) {
+        O.msg = "OUT OF MEMORY";
+        goto out;
+    }
+    esp_http_client_config_t cfg = {
+        .url = O.api,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+        .timeout_ms = HTTP_TIMEOUT_MS,
+        .keep_alive_enable = true,
+        .event_handler = on_http,
+        .buffer_size = 2048,
+        .buffer_size_tx = 1024,
+    };
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    if (!c) {
+        O.msg = "HTTP INIT FAILED";
+        goto out;
+    }
+
+    /* 1. server time (signatures carry it; the board has no clock) */
+    O.msg = "TALKING TO SERVER...";
+    O.prog = 0.4f;
+    uint32_t now = 0;
+    if (http(c, HTTP_METHOD_GET, "/v1/time", NULL, NULL) != 200 || sscanf(O.resp, "T %lu", (unsigned long *)&now) != 1) {
+        O.msg = "SERVER NOT REACHABLE";
+        goto close;
+    }
+
+    /* 2. first sync from this board: register (proof of work, ~1 s) */
+    if (!O.dev_id[0] || !O.dev_key[0]) {
+        O.msg = "REGISTERING BOARD...";
+        O.prog = 0.5f;
+        uint32_t nonce;
+        if (!pow_find(now, &nonce)) {
+            O.msg = O.cancel ? "CANCELLED" : "REGISTER FAILED";
+            goto close;
+        }
+        snprintf(body, 4096, "T %lu\nP %lu\n", (unsigned long)now, (unsigned long)nonce);
+        char id[40] = {0}, key[72] = {0};
+        if (http(c, HTTP_METHOD_POST, "/v1/register", body, NULL) != 200 ||
+                sscanf(O.resp, "ID %39s KEY %71s", id, key) != 2 || strlen(id) != 32 || strlen(key) != 64) {
+            O.msg = "REGISTER REFUSED";
+            goto close;
+        }
+        snprintf(O.dev_id, sizeof(O.dev_id), "%s", id);
+        snprintf(O.dev_key, sizeof(O.dev_key), "%s", key);
+        save_net();
+    }
+    if (O.cancel) {
+        O.msg = "CANCELLED";
+        goto close;
+    }
+
+    /* 3. upload: every local record (best per athlete), signed */
+    O.msg = "SENDING RECORDS...";
+    O.prog = 0.65f;
+    char ccs[48];
+    my_countries(ccs, sizeof(ccs));
+    int len = snprintf(body, 4096, "T %lu\nFW %s\nC %s\n", (unsigned long)now, esp_app_get_description()->version, ccs);
+    for (int ev = 0; ev < EV_COUNT && len < 3900; ev++) {
+        const event_def_t *d = g_events[ev];
+        const score_table_t *t = scores_get(ev);
+        if (!d || !d->key) {
+            continue;
+        }
+        for (int i = 0; i < t->n && len < 3900; i++) {
+            const score_entry_t *e = &t->e[i];
+            if (e->country >= g_country_count || e->perf < 0.0f) {
+                continue;
+            }
+            bool dup = false;   /* the table is sorted: only each athlete's best */
+            for (int j = 0; j < i; j++) {
+                dup |= !strcmp(t->e[j].name, e->name) && t->e[j].country == e->country;
+            }
+            if (dup) {
+                continue;
+            }
+            char tag[SCORE_NAME_LEN];
+            snprintf(tag, sizeof(tag), "%s", e->name);
+            for (char *p = tag; *p; p++) {
+                if (*p == ' ') {
+                    *p = '_';
+                }
+            }
+            len += snprintf(body + len, 4096 - len, "S %s %d %s %s %.3f\n", d->key, d->rules, tag,
+                            g_countries[e->country].code, e->perf);
+        }
+    }
+    uint8_t key[32], mac[32];
+    for (int i = 0; i < 32; i++) {
+        unsigned v;
+        sscanf(O.dev_key + 2 * i, "%2x", &v);
+        key[i] = (uint8_t)v;
+    }
+    sd_hmac_sha256(key, 32, body, len, mac);
+    char sig[65];
+    sd_hex32(mac, sig);
+    const int st = http(c, HTTP_METHOD_POST, "/v1/sync", body, sig);
+    if (st != 200) {
+        ESP_LOGW(TAG, "sync status %d: %.120s", st, O.resp);
+        O.msg = st == 429 ? "TOO SOON - TRY IN A MINUTE" : st == 401 ? "BOARD NOT RECOGNISED" : "SYNC REFUSED";
+        if (st == 401) {
+            O.dev_id[0] = O.dev_key[0] = 0;   /* register again next time */
+            save_net();
+        }
+        goto close;
+    }
+
+    /* 4. save the fresh records */
+    O.msg = "SAVING RECORDS...";
+    O.prog = 0.9f;
+    if (!parse_reply(fresh)) {
+        O.msg = "BAD REPLY";
+        goto close;
+    }
+    fresh->fetched = now;
+    if (!save_cache(fresh)) {
+        O.msg = "COULD NOT SAVE";
+        goto close;
+    }
+    memcpy(O.cache, fresh, sizeof(*fresh));
+    O.cache_ok = true;
+    O.last_sync = now;
+    save_net();
+    O.msg = "SYNCED!";
+    ok = true;
+
+close:
+    esp_http_client_cleanup(c);
+out:
+    heap_caps_free(fresh);
+    heap_caps_free(body);
+    heap_caps_free(O.resp);
+    O.resp = NULL;
+    return ok;
+}
+
+/* ---------- the job task ---------- */
+
+static void job(void *arg)
+{
+    bool ok = false;
+    O.prog = 0.05f;
+    if (!wifi_up()) {
+        O.msg = "WI-FI START FAILED";
+    } else if (!O.job_sync) {
+        O.msg = "SCANNING...";
+        wifi_scan_config_t sc = {0};
+        if (esp_wifi_scan_start(&sc, true) == ESP_OK) {
+            uint16_t n = 20;
+            wifi_ap_record_t *rec = heap_caps_calloc(n, sizeof(wifi_ap_record_t), MALLOC_CAP_SPIRAM);
+            if (rec && esp_wifi_scan_get_ap_records(&n, rec) == ESP_OK) {
+                int k = 0;
+                for (int i = 0; i < n && k < 12; i++) {   /* strongest first, no duplicates */
+                    if (!rec[i].ssid[0]) {
+                        continue;
+                    }
+                    bool dup = false;
+                    for (int j = 0; j < k; j++) {
+                        dup |= !strcmp(O.aps[j].ssid, (const char *)rec[i].ssid);
+                    }
+                    if (!dup) {
+                        snprintf(O.aps[k].ssid, sizeof(O.aps[k].ssid), "%s", (const char *)rec[i].ssid);
+                        O.aps[k].rssi = rec[i].rssi;
+                        O.aps[k].open = rec[i].authmode == WIFI_AUTH_OPEN;
+                        k++;
+                    }
+                }
+                O.naps = k;
+                ok = k > 0;
+                O.msg = ok ? "PICK YOUR NETWORK" : "NO WI-FI FOUND";
+            } else {
+                O.msg = "SCAN FAILED";
+            }
+            heap_caps_free(rec);
+        } else {
+            O.msg = "SCAN FAILED";
+        }
+    } else {
+        O.msg = "CONNECTING...";
+        if (!wifi_connect()) {
+            O.msg = O.cancel ? "CANCELLED" : "COULD NOT CONNECT";
+        } else {
+            ok = do_sync();
+        }
+    }
+    wifi_down();
+    O.prog = 1.0f;
+    O.st = ok ? ON_OK : ON_FAIL;
+    ESP_LOGI(TAG, "%s %s: %s", O.job_sync ? "sync" : "scan", ok ? "ok" : "failed", online_msg());
+    vTaskDelete(NULL);
+}
+
+static void start_job(bool sync)
+{
+    if (O.st == ON_BUSY) {
+        return;
+    }
+    O.job_sync = sync;
+    O.cancel = false;
+    O.st = ON_BUSY;
+    O.prog = 0.0f;
+    O.msg = sync ? "STARTING WI-FI..." : "SCANNING...";
+    /* core 0: the IMU task owns core 1 */
+    if (xTaskCreatePinnedToCore(job, "online", TASK_STACK, NULL, 3, NULL, 0) != pdPASS) {
+        O.st = ON_FAIL;
+        O.msg = "NO MEMORY FOR TASK";
+    }
+}
+
+void online_scan(void)
+{
+    O.naps = 0;
+    start_job(false);
+}
+
+void online_sync(void)
+{
+    if (!online_server_configured()) {
+        O.st = ON_FAIL;
+        O.msg = "SERVER NOT SET UP YET";
+        return;
+    }
+    if (!O.ssid[0]) {
+        O.st = ON_FAIL;
+        O.msg = "SET UP WI-FI FIRST";
+        return;
+    }
+    start_job(true);
+}
+
+/* ---------- records for opponents ---------- */
+
+static const lb_event_t *cached(const event_def_t *ev)
+{
+    if (!O.cache_ok || !ev || !ev->key) {
+        return NULL;
+    }
+    for (int i = 0; i < O.cache->n; i++) {
+        const lb_event_t *e = &O.cache->ev[i];
+        if (!strcmp(e->key, ev->key) && e->rules == ev->rules) {
+            return e;
+        }
+    }
+    return NULL;
+}
+
+float online_record(const event_def_t *ev, opp_mode_t mode, const char *cc, char *who, int who_len)
+{
+    const lb_event_t *e = cached(ev);
+    const rec_t *r = NULL;
+    if (!e) {
+        return -1.0f;
+    }
+    if (mode == OPP_WORLD && e->nw > 0) {
+        r = &e->world[0];
+    } else if (mode == OPP_NATION && cc) {
+        for (int i = 0; i < e->nn; i++) {
+            if (!strcmp(e->nation[i].cc, cc)) {
+                r = &e->nation[i];
+            }
+        }
+    } else if (mode == OPP_REGION && cc) {
+        const char *reg = online_region_of(cc);
+        for (int i = 0; reg && i < e->nr; i++) {
+            const char *rr = online_region_of(e->region[i].cc);
+            if (rr && !strcmp(rr, reg)) {
+                r = &e->region[i];
+            }
+        }
+    }
+    if (!r) {
+        return -1.0f;
+    }
+    if (who) {
+        snprintf(who, who_len, "%s %s", r->tag, r->cc);
+    }
+    return r->perf;
+}

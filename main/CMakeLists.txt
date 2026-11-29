@@ -1,4 +1,4 @@
-idf_component_register(SRCS "rewind.c" "countries.c" "players.c" "ev_swim.c" "ev_diving.c" "replay.c" "ev_archery.c" "ev_discus.c" "ev_hammer.c" "ev_cycle.c" "ev_shotput.c" "ev_javelin.c" "arena.c" "app.c" "ev_dash.c" "scores.c" "events.c" "stickman.c" "motion.c" "main.c" "board.c" "gfx.c" "game.c" "audio.c" "storage.c" "net.c"
+idf_component_register(SRCS "online.c" "sha256.c" "rewind.c" "countries.c" "players.c" "ev_swim.c" "ev_diving.c" "replay.c" "ev_archery.c" "ev_discus.c" "ev_hammer.c" "ev_cycle.c" "ev_shotput.c" "ev_javelin.c" "arena.c" "app.c" "ev_dash.c" "scores.c" "events.c" "stickman.c" "motion.c" "main.c" "board.c" "gfx.c" "game.c" "audio.c" "storage.c" "net.c"
                        INCLUDE_DIRS "."
                        EMBED_FILES "../splash.wav" "../horn.wav" "../321row.wav"
                        "../game_sounds/bang.wav" "../game_sounds/bell.wav" "../game_sounds/cheer.wav" "../game_sounds/clack.wav" "../game_sounds/fanfare.wav" "../game_sounds/ooh.wav" "../game_sounds/rumble.wav" "../game_sounds/scrape.wav" "../game_sounds/splash_big.wav" "../game_sounds/stroke.wav" "../game_sounds/thock.wav" "../game_sounds/thud.wav" "../game_sounds/whistle.wav" "../game_sounds/whoosh.wav")
@@ -64,3 +64,12 @@ add_custom_command(
     COMMENT "Converting anthems/*.mid to chiptune tables"
     VERBATIM)
 target_sources(${COMPONENT_LIB} PRIVATE "${ANTHEM_C}" "${ANTHEM_H}")
+
+# ---- Online leaderboard server URL: server/api_url.txt (one line), written after deploying ----
+set(API_FILE "${CMAKE_CURRENT_LIST_DIR}/../server/api_url.txt")
+if(EXISTS "${API_FILE}")
+    file(READ "${API_FILE}" ONLINE_API_URL)
+    string(STRIP "${ONLINE_API_URL}" ONLINE_API_URL)
+    set_source_files_properties(online.c PROPERTIES COMPILE_DEFINITIONS "ONLINE_API=\"${ONLINE_API_URL}\"")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${API_FILE}")
+endif()

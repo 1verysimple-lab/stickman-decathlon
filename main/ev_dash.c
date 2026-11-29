@@ -642,6 +642,7 @@ static int place(void)
 }
 
 const event_def_t ev_dash100 = {
+    .key = "100m", .rules = 1,
     .state = &D, .state_size = sizeof(D), .replay_secs = 4.0f,
     .name = "100 M DASH",
     .how = {"SHAKE THE BOARD", "AS FAST AS YOU CAN", "STAY STILL ON SET", NULL},

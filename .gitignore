@@ -2,3 +2,5 @@ build/
 sdkconfig.old
 managed_components/
 __pycache__/
+server/.wrangler/
+server/node_modules/

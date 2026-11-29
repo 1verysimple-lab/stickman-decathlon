@@ -21,6 +21,9 @@ typedef struct {
 } ev_input_t;
 
 typedef struct {
+    const char *key;         /* stable online id ("100m"), never changes */
+    int rules;               /* bump when tuning makes old results incomparable:
+                              * the online board for (key, rules) starts fresh */
     const char *name;        /* "100 M DASH" */
     const char *how[4];      /* up to four short how-to-play lines (NULL-terminated) */
     bool lower_better;       /* times: lower is better; distances/heights: higher */

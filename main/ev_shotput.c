@@ -269,6 +269,7 @@ static void render(void)
         p.elb[1] = 2.6f;
         holding = true;
     }
+    arena_target_line(sx_of(arena_target()), GROUND_Y);
     stick_shadow(ax, GROUND_Y, 1.0f);
     stick_style(stick_player_band(), NULL);
     stick_draw(ax, GROUND_Y, 1.0f, &p, stick_player_body(), C_WHITE);
@@ -312,6 +313,7 @@ static float result(void)
 }
 
 const event_def_t ev_shotput = {
+    .key = "shot", .rules = 1,
     .state = &S, .state_size = sizeof(S),
     .name = "SHOT PUT",
     .how = {"TILT TO AIM ~40 DEG", "THEN ONE HARD PUSH", "FORWARD WITH THE BOARD", NULL},

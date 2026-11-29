@@ -1443,6 +1443,7 @@ static void kayak_restore(const void *src)
 }
 
 const event_def_t ev_kayak = {
+    .key = "kayak", .rules = 1,
     .state_size = KAYAK_SNAP, .replay_secs = 6.0f, .snapshot = kayak_snapshot, .restore = kayak_restore,
     .name = "KAYAK 200 M",
     .how = {"TILT LEFT + RIGHT", "IN RHYTHM TO PADDLE", "LEAN IN DEEPER", "AS THE RACE GOES ON"},

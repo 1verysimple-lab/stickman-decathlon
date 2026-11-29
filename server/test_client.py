@@ -1,0 +1,82 @@
+"""
+Protocol test: behaves exactly like the board (main/online.c).
+Usage: python test_client.py [http://127.0.0.1:8787]
+"""
+import hashlib
+import hmac
+import random
+import sys
+import urllib.error
+import urllib.request
+
+API = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8787"
+
+
+def req(method, path, body=None, headers=None):
+    r = urllib.request.Request(API + path, data=body.encode() if body else None, method=method,
+                               headers={"Content-Type": "text/plain", **(headers or {})})
+    try:
+        with urllib.request.urlopen(r, timeout=10) as resp:
+            return resp.status, resp.read().decode()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode()
+
+
+def pow_find(t):
+    n = random.getrandbits(32)
+    while True:
+        d = hashlib.sha256(f"SDREG|{t}|{n}".encode()).digest()
+        if d[0] == 0 and d[1] == 0 and (d[2] >> 6) == 0:
+            return n
+        n = (n + 1) & 0xFFFFFFFF
+
+
+def check(cond, what):
+    print(("PASS " if cond else "FAIL ") + what)
+    if not cond:
+        global failed
+        failed = True
+
+
+failed = False
+st, body = req("GET", "/v1/time")
+t = int(body.split()[1])
+check(st == 200, f"time {t}")
+
+nonce = pow_find(t)
+st, body = req("POST", "/v1/register", f"T {t}\nP {nonce}\n")
+check(st == 200 and body.startswith("ID "), "register")
+dev_id, key = body.split()[1], body.split()[3]
+
+st, _ = req("POST", "/v1/register", f"T {t}\nP 12345\n")
+check(st == 400, "register with bad proof-of-work is refused")
+
+
+def sync(lines, ccs="se de", key_override=None):
+    st, b = req("GET", "/v1/time")
+    now = int(b.split()[1])
+    body = f"T {now}\nFW 1.0.0-test\nC {ccs}\n" + "".join(lines)
+    sig = hmac.new(bytes.fromhex(key_override or key), body.encode(), hashlib.sha256).hexdigest()
+    return req("POST", "/v1/sync", body, {"X-Dev": dev_id, "X-Sig": sig})
+
+
+st, body = sync(["S 100m 1 BLUES se 12.340\n", "S swim 1 BLUES se 19.840\n", "S javelin 1 ANNA_B de 61.200\n",
+                 "S 100m 1 FAST se 3.000\n",          # impossible -> dropped
+                 "S 100m 1 SHITHEAD se 12.0\n",       # rude -> dropped
+                 "S nope 1 BLUES se 1\n"])            # unknown event -> dropped
+check(st == 200 and body.startswith("OK 3"), f"sync accepted 3 of 6 ({body.splitlines()[0] if body else st})")
+check("E 100m 1" in body and "W 12.34 BLUES se" in body, "world record comes back")
+check("N se 12.34 BLUES" in body, "nation record comes back")
+check("R se 12.34 BLUES se" in body and "R de 61.2 ANNA_B de" in body, "region records come back")
+print(body)
+
+st, _ = sync(["S 100m 1 BLUES se 11.0\n"])
+check(st == 429, "second sync within 30 s is refused (rate limit)")
+
+st, _ = sync([], key_override="00" * 32)
+check(st == 401, "wrong signature is refused")
+
+st, board = req("GET", "/v1/board")
+check(st == 200 and '"100m"' in board and "BLUES" in board, "website board JSON")
+print(board[:300])
+sys.exit(1 if failed else 0)

@@ -272,6 +272,7 @@ static int place(void)
 }
 
 const event_def_t ev_swim = {
+    .key = "swim", .rules = 1,
     .state = &W, .state_size = sizeof(W), .replay_secs = 6.0f,
     .name = "SWIM 200 M",
     .how = {"TILT TO SWIM THE BALL", "AROUND THE POOL", "WALLS SLOW YOU DOWN", "8 LAPS - EITHER WAY"},

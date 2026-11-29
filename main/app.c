@@ -16,6 +16,8 @@
 #include "freertos/task.h"
 #include "esp_timer.h"
 #include "esp_log.h"
+#include "esp_app_desc.h"
+#include "esp_heap_caps.h"
 #include "board.h"
 #include "gfx.h"
 #include "audio.h"
@@ -29,6 +31,7 @@
 #include "countries.h"
 #include "players.h"
 #include "rewind.h"
+#include "online.h"
 
 static const char *TAG = "app";
 
@@ -51,6 +54,7 @@ static const char *TAG = "app";
 typedef enum {
     SC_MENU, SC_EVENTS, SC_INTRO, SC_PLAY, SC_RESULT, SC_SUMMARY, SC_RECORDS, SC_SETTINGS,
     SC_PLAYERS, SC_NAME, SC_COUNTRY, SC_CARD, SC_REPLAY,
+    SC_ONLINE, SC_WIFI_LIST, SC_WIFI_PASS,
 } scene_t;
 
 static const char *s_ev_names[EV_COUNT] = {
@@ -84,6 +88,11 @@ static struct {
     float car_rest;          /* time resting on one flag (anthem preview) */
     float tilt0, tilt_rep;   /* carousel tilt baseline, repeat timer */
     int confirm_del;         /* athlete slot waiting for a second tap, -1 none */
+    opp_mode_t opp;          /* who to race: my PB / nation / region / world record */
+    char wifi_ssid[33];      /* network picked in the list */
+    char wifi_pass[65];
+    int kb_page;             /* password keyboard: 0 lower, 1 upper, 2 symbols */
+    bool show_pass;
     struct { float x, y, vx, vy, rot; uint16_t c; } conf[40];   /* card confetti */
 } A;
 
@@ -307,6 +316,53 @@ static void carousel_step(int d)
     board_vibrate(12);
 }
 
+/* ---------- online screens ---------- */
+
+static const char *const s_opp_names[OPP_COUNT] = {"MY PB", "NATION", "REGION", "WORLD"};
+static const char *const s_opp_short[OPP_COUNT] = {"PB", "NR", "RR", "WR"};
+
+static rect_t opp_btn(int i)
+{
+    return (rect_t){36 + i * 104, 228, 96, 30};
+}
+
+static const char *my_cc(void)
+{
+    return my_country() < g_country_count ? g_countries[my_country()].code : NULL;
+}
+
+/* full keyboard for Wi-Fi passwords: 4 rows of 10 + a bottom row */
+#define KB_COLS 10
+static const char *const s_kb[3] = {
+    "1234567890qwertyuiopasdfghjkl-zxcvbnm._@",
+    "1234567890QWERTYUIOPASDFGHJKL-ZXCVBNM._@",
+    "!#$%&*()=+[]{};:'\",<>/?|~^`_-@ ",
+};
+
+static rect_t kb_key(int i)
+{
+    return (rect_t){12 + (i % KB_COLS) * 46, 150 + (i / KB_COLS) * 50, 42, 44};
+}
+
+/* bottom row: page, SPACE, DEL, SHOW, OK */
+static rect_t kb_fn(int i)
+{
+    static const int xs[5] = {12, 104, 242, 334, 380}, ws[5] = {88, 134, 88, 42, 88};
+    if (i == 4) {
+        return (rect_t){380 - 4, 352, 92, 44};
+    }
+    return (rect_t){xs[i], 352, ws[i], 44};
+}
+
+static void kb_type(char *buf, int max, char ch)
+{
+    const int len = (int)strlen(buf);
+    if (len < max) {
+        buf[len] = ch;
+        buf[len + 1] = 0;
+    }
+}
+
 static void update(float dt)
 {
     A.t += dt;
@@ -358,9 +414,33 @@ static void update(float dt)
         break;
 
     case SC_INTRO:
+        for (int i = 0; i < OPP_COUNT; i++) {
+            if (hit(opp_btn(i))) {
+                click();
+                A.opp = (opp_mode_t)i;
+            }
+        }
         if (hit(R_RIGHT) || A.in.btn_ai) {
             click();
             motion_reset();
+            /* the record to race: cached from the last sync (or none = your PB) */
+            {
+                char who[24] = "";
+                const float rec = A.opp == OPP_PB ? -1.0f
+                                  : online_record(g_events[A.ev], A.opp, my_cc(), who, sizeof(who));
+                arena_set_target(rec, s_opp_short[A.opp], who);
+                if (A.ev == EV_KAYAK && rec > 0.0f) {
+                    /* the kayak has a CPU ladder: pick the level nearest the record */
+                    static const int secs[10] = {66, 60, 55, 50, 47, 43, 39, 37, 35, 33};
+                    int best = 0;
+                    for (int i = 1; i < 10; i++) {
+                        if (fabsf(secs[i] - rec) < fabsf(secs[best] - rec)) {
+                            best = i;
+                        }
+                    }
+                    kayak_set_level(best + 1);
+                }
+            }
             /* the athlete wears the nation's colours: jersey + headband */
             if (my_country() < g_country_count) {
                 const country_t *c = &g_countries[my_country()];
@@ -591,11 +671,113 @@ static void update(float dt)
         } else if (hit((rect_t){354, 196, 70, 52})) {
             kayak_set_level(kayak_get_level() + 1);
             click();
+        } else if (hit((rect_t){120, 286, 240, 48})) {
+            click();
+            online_ack();
+            go(SC_ONLINE);
         } else if (hit((rect_t){170, 404, 140, 48}) || A.in.btn_boot) {
             click();
             go(SC_MENU);
         }
         break;
+
+    case SC_ONLINE: {
+        const bool busy = online_state() == ON_BUSY;
+        if (hit((rect_t){40, 196, 190, 52}) && !busy) {
+            click();
+            online_ack();
+            online_scan();
+            go(SC_WIFI_LIST);
+        } else if (hit((rect_t){250, 196, 190, 52})) {
+            click();
+            if (busy) {
+                online_cancel();
+            } else {
+                online_ack();
+                online_sync();
+            }
+        } else if ((hit((rect_t){170, 404, 140, 48}) || A.in.btn_boot) && !busy) {
+            click();
+            online_ack();
+            go(SC_SETTINGS);
+        }
+        /* a sync that just finished: little jingle */
+        static online_state_t last = ON_IDLE;
+        const online_state_t st = online_state();
+        if (st != last && st == ON_OK) {
+            audio_play_pitch(SND_BELL, 0.5f, 1.2f);
+        } else if (st != last && st == ON_FAIL) {
+            audio_tone(300.0f, 180.0f, 160, 0.4f);
+        }
+        last = st;
+        break;
+    }
+
+    case SC_WIFI_LIST:
+        if (online_state() != ON_BUSY) {
+            for (int i = 0; i < online_scan_count() && i < 7; i++) {
+                if (hit((rect_t){30, 64 + i * 46, 420, 42})) {
+                    click();
+                    const wifi_ap_t *ap = online_scan_ap(i);
+                    snprintf(A.wifi_ssid, sizeof(A.wifi_ssid), "%s", ap->ssid);
+                    if (ap->open) {
+                        online_set_wifi(A.wifi_ssid, "");
+                        go(SC_ONLINE);
+                    } else {
+                        A.wifi_pass[0] = 0;
+                        A.kb_page = 0;
+                        A.show_pass = false;
+                        go(SC_WIFI_PASS);
+                    }
+                }
+            }
+            if (hit((rect_t){40, 404, 190, 48})) {
+                click();
+                online_ack();
+                online_scan();
+            }
+        }
+        if (hit((rect_t){250, 404, 190, 48}) || A.in.btn_boot) {
+            click();
+            online_cancel();
+            go(SC_ONLINE);
+        }
+        break;
+
+    case SC_WIFI_PASS: {
+        const char *keys = s_kb[A.kb_page];
+        const int nkeys = (int)strlen(keys);
+        for (int i = 0; i < nkeys && i < 40; i++) {
+            if (hit(kb_key(i))) {
+                kb_type(A.wifi_pass, 64, keys[i]);
+                audio_tone(700.0f + 20.0f * (i % 10), 900.0f, 30, 0.25f);
+                board_vibrate(8);
+            }
+        }
+        if (hit(kb_fn(0))) {
+            click();
+            A.kb_page = (A.kb_page + 1) % 3;
+        } else if (hit(kb_fn(1))) {
+            kb_type(A.wifi_pass, 64, ' ');
+            board_vibrate(8);
+        } else if (hit(kb_fn(2))) {
+            const int len = (int)strlen(A.wifi_pass);
+            if (len) {
+                A.wifi_pass[len - 1] = 0;
+            }
+            audio_tone(500.0f, 300.0f, 40, 0.3f);
+        } else if (hit(kb_fn(3))) {
+            A.show_pass = !A.show_pass;
+        } else if (hit(kb_fn(4))) {
+            click();
+            online_set_wifi(A.wifi_ssid, A.wifi_pass);
+            go(SC_ONLINE);
+        } else if (hit((rect_t){400, 10, 70, 40}) || A.in.btn_boot) {
+            click();
+            go(SC_WIFI_LIST);
+        }
+        break;
+    }
     }
 }
 
@@ -662,17 +844,40 @@ static void render_intro(void)
     for (int i = 0; i < 4 && ev->how[i]; i++) {
         gfx_text_c(240, 132 + i * 26, ev->how[i], 2, C_WHITE);
     }
-    format_best(A.ev, buf, sizeof(buf));
-    char line[48];
-    snprintf(line, sizeof(line), "RECORD %s", buf);
-    gfx_text_c(240, 254, line, 2, C_GOLD);
+    char line[56];
+    /* who are you up against? */
+    for (int i = 0; i < OPP_COUNT; i++) {
+        const rect_t r = opp_btn(i);
+        const bool on = A.opp == i;
+        gfx_fill_rect(r.x, r.y, r.w, r.h, on ? C_GOLD : C_DARK);
+        gfx_text_c(r.x + r.w / 2, r.y + 8, i == OPP_REGION ? "REGION" : s_opp_names[i], 2, on ? C_BLACK : C_WHITE);
+    }
+    if (A.opp == OPP_PB) {
+        format_best(A.ev, buf, sizeof(buf));
+        snprintf(line, sizeof(line), "YOUR RECORD %s", buf);
+        gfx_text_c(240, 266, line, 2, C_GOLD);
+    } else {
+        char who[24] = "";
+        const float rec = online_record(ev, A.opp, my_cc(), who, sizeof(who));
+        const char *scope = A.opp == OPP_WORLD ? "WORLD" : A.opp == OPP_NATION
+                            ? (my_country() < g_country_count ? g_countries[my_country()].name : "NATION")
+                            : online_region_name(my_cc());
+        if (rec > 0.0f) {
+            event_format(ev, rec, buf, sizeof(buf));
+            snprintf(line, sizeof(line), "%s %s  %s", scope, buf, who);
+            gfx_text_c(240, 266, line, 2, C_GOLD);
+        } else {
+            snprintf(line, sizeof(line), online_have_cache() ? "NO %s RECORD YET - RACE YOUR PB" : "SYNC ONLINE FIRST (SETTINGS)", scope);
+            gfx_text_c(240, 266, line, 1, C_GREY);
+        }
+    }
     if (A.deca) {
         int tot = 0;
         for (int i = 0; i < EV_COUNT; i++) {
             tot += A.deca_pts[i];
         }
         snprintf(line, sizeof(line), "TOTAL SO FAR %d PTS", tot);
-        gfx_text_c(240, 278, line, 2, C_YELLOW);
+        gfx_text_c(240, 286, line, 2, C_YELLOW);
     }
     button(R_LEFT, A.deca ? "QUIT" : "BACK", false, C_GREY);
     button(R_RIGHT, "START", true, C_GREEN);
@@ -805,7 +1010,7 @@ static void render_records(void)
 
 static void render_settings(void)
 {
-    char buf[32];
+    char buf[64];
     background();
     gfx_text_c(240, 20, "SETTINGS", 4, C_CYAN);
     gfx_text(56, 76, "FEEL", 2, C_GREY);
@@ -819,10 +1024,110 @@ static void render_settings(void)
     static const int secs[10] = {66, 60, 55, 50, 47, 43, 39, 37, 35, 33};
     snprintf(buf, sizeof(buf), "~%d S PER 200 M", secs[kayak_get_level() - 1]);
     gfx_text_c(240, 262, buf, 2, C_WHITE);
-    gfx_text_c(240, 320, "ANTHEM MELODIES: NATIONAL ANTHEMS OF", 1, C_GREY);
-    gfx_text_c(240, 334, "THE WORLD BY MAICARONS - CC BY 4.0", 1, C_GREY);
-    gfx_text_c(240, 348, "REDUCED TO CHIPTUNE MELODY + BASS", 1, C_GREY);
+    button((rect_t){120, 286, 240, 48}, "ONLINE", false, C_CYAN);
+    gfx_text_c(240, 346, "ANTHEM MELODIES: NATIONAL ANTHEMS OF", 1, C_GREY);
+    gfx_text_c(240, 360, "THE WORLD BY MAICARONS - CC BY 4.0", 1, C_GREY);
+    snprintf(buf, sizeof(buf), "FIRMWARE %s", esp_app_get_description()->version);
+    gfx_text_c(240, 378, buf, 1, C_GREY);
     button((rect_t){170, 404, 140, 48}, "BACK", false, C_GREY);
+}
+
+/* ---------- online screens ---------- */
+
+static void render_online(void)
+{
+    char buf[64];
+    background();
+    gfx_text_c(240, 16, "ONLINE", 4, C_CYAN);
+    gfx_text_c(240, 56, "WI-FI IS ONLY ON WHILE YOU SYNC", 1, C_GREY);
+    snprintf(buf, sizeof(buf), "WI-FI  %s", online_ssid()[0] ? online_ssid() : "NOT SET UP");
+    gfx_text(40, 84, buf, 2, online_ssid()[0] ? C_WHITE : C_ORANGE);
+    snprintf(buf, sizeof(buf), "SERVER %s", online_server_configured() ? "READY" : "NOT SET UP YET");
+    gfx_text(40, 112, buf, 2, online_server_configured() ? C_WHITE : C_ORANGE);
+    snprintf(buf, sizeof(buf), "RECORDS %s", online_have_cache() ? "CACHED" : online_last_sync() ? "-" : "NEVER SYNCED");
+    gfx_text(40, 140, buf, 2, online_have_cache() ? C_GREEN : C_GREY);
+    const bool busy = online_state() == ON_BUSY;
+    button((rect_t){40, 196, 190, 52}, "SET UP WI-FI", false, C_CYAN);
+    button((rect_t){250, 196, 190, 52}, busy ? "CANCEL" : "SYNC NOW", !busy, busy ? C_RED : C_GREEN);
+    if (online_state() != ON_IDLE) {
+        const uint16_t c = online_state() == ON_OK ? C_GREEN : online_state() == ON_FAIL ? C_ORANGE : C_WHITE;
+        gfx_text_c(240, 274, online_msg(), 2, c);
+        if (busy) {
+            gfx_fill_rect(90, 304, 300, 10, C_DARK);
+            gfx_fill_rect(90, 304, (int)(300 * online_progress()), 10, C_CYAN);
+        }
+    }
+    gfx_text_c(240, 336, "UPLOADS YOUR RECORDS AND DOWNLOADS", 1, C_GREY);
+    gfx_text_c(240, 350, "WORLD, NATION AND REGION RECORDS", 1, C_GREY);
+    gfx_text_c(240, 370, "1VERYSIMPLE-LAB.GITHUB.IO/STICKMAN-DECATHLON", 1, C_CYAN);
+    button((rect_t){170, 404, 140, 48}, "BACK", false, C_GREY);
+}
+
+static void render_wifi_list(void)
+{
+    background();
+    gfx_text_c(240, 16, "PICK YOUR WI-FI", 3, C_CYAN);
+    if (online_state() == ON_BUSY) {
+        gfx_text_c(240, 200, "SCANNING...", 3, C_WHITE);
+    } else if (online_scan_count() == 0) {
+        gfx_text_c(240, 200, online_msg(), 2, C_ORANGE);
+    }
+    for (int i = 0; i < online_scan_count() && i < 7; i++) {
+        const wifi_ap_t *ap = online_scan_ap(i);
+        const int y = 64 + i * 46;
+        gfx_fill_rect(30, y, 420, 42, C_DARK);
+        gfx_text(44, y + 12, ap->ssid, 2, C_WHITE);
+        /* signal bars */
+        const int bars = ap->rssi > -55 ? 4 : ap->rssi > -67 ? 3 : ap->rssi > -78 ? 2 : 1;
+        for (int b = 0; b < 4; b++) {
+            gfx_fill_rect(404 + b * 9, y + 30 - b * 6, 6, 6 + b * 6, b < bars ? C_GREEN : C_GREY);
+        }
+        if (!ap->open) {
+            gfx_text(380, y + 14, "*", 2, C_GOLD);   /* needs a password */
+        }
+    }
+    button((rect_t){40, 404, 190, 48}, "SCAN AGAIN", false, C_CYAN);
+    button((rect_t){250, 404, 190, 48}, "BACK", false, C_GREY);
+}
+
+static void render_wifi_pass(void)
+{
+    char buf[80];
+    background();
+    gfx_text_c(240, 14, "WI-FI PASSWORD", 3, C_CYAN);
+    gfx_text_c(240, 46, A.wifi_ssid, 2, C_WHITE);
+    gfx_fill_rect(20, 74, 440, 56, C_DARK);
+    const int len = (int)strlen(A.wifi_pass);
+    if (A.show_pass) {
+        /* the last 34 characters fit */
+        snprintf(buf, sizeof(buf), "%s", A.wifi_pass + (len > 34 ? len - 34 : 0));
+    } else {
+        int k = 0;
+        for (; k < len && k < 34; k++) {
+            buf[k] = '*';
+        }
+        buf[k] = 0;
+    }
+    gfx_text(30, 94, buf, 2, C_WHITE);
+    if (((int)(A.t * 3.0f) & 1) == 0) {
+        gfx_fill_rect(30 + (int)strlen(buf) * 12, 92, 3, 18, C_YELLOW);
+    }
+    const char *keys = s_kb[A.kb_page];
+    const int nkeys = (int)strlen(keys);
+    for (int i = 0; i < nkeys && i < 40; i++) {
+        const rect_t r = kb_key(i);
+        const bool down = A.touching && A.in.tx >= r.x && A.in.tx < r.x + r.w && A.in.ty >= r.y && A.in.ty < r.y + r.h;
+        gfx_fill_rect(r.x, r.y, r.w, r.h, down ? C_CYAN : C_DARK);
+        char ch[2] = {keys[i], 0};
+        gfx_text_c(r.x + r.w / 2, r.y + 13, ch, 3, down ? C_BLACK : C_WHITE);
+    }
+    static const char *const page[3] = {"ABC", "#+=", "abc"};
+    button(kb_fn(0), page[A.kb_page], false, C_ORANGE);
+    button(kb_fn(1), "SPACE", false, C_ORANGE);
+    button(kb_fn(2), "DEL", false, C_ORANGE);
+    button(kb_fn(3), A.show_pass ? "-" : "?", A.show_pass, C_ORANGE);
+    button(kb_fn(4), "SAVE", true, C_GREEN);
+    button((rect_t){400, 10, 70, 40}, "<", false, C_GREY);
 }
 
 /* ---------- athlete screens ---------- */
@@ -967,6 +1272,9 @@ static void render(void)
     case SC_SUMMARY:  render_summary(); break;
     case SC_RECORDS:  render_records(); break;
     case SC_SETTINGS: render_settings(); break;
+    case SC_ONLINE:   render_online(); break;
+    case SC_WIFI_LIST: render_wifi_list(); break;
+    case SC_WIFI_PASS: render_wifi_pass(); break;
     case SC_PLAYERS:  render_players(); break;
     case SC_NAME:     render_name(); break;
     case SC_COUNTRY:  render_country(); break;
@@ -1003,6 +1311,7 @@ void app_run(void)
     memset(&A, 0, sizeof(A));
     A.jog_x = -40;
     players_init();
+    online_init();
     go(SC_MENU);
     if (!player_active()) {
         open_editor(0);   /* first boot: sign up an athlete */

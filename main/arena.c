@@ -9,9 +9,49 @@
 #include "scores.h"
 #include "rewind.h"
 
+static struct {
+    float perf;
+    char label[8], who[16];
+} s_target = {-1.0f, "", ""};
+
+void arena_set_target(float perf, const char *label, const char *who)
+{
+    s_target.perf = perf;
+    snprintf(s_target.label, sizeof(s_target.label), "%s", label ? label : "");
+    snprintf(s_target.who, sizeof(s_target.who), "%s", who ? who : "");
+}
+
+float arena_target(void)
+{
+    return s_target.perf;
+}
+
+const char *arena_target_label(void)
+{
+    return s_target.label;
+}
+
+void arena_target_line(float x, float y_ground)
+{
+    if (s_target.perf <= 0.0f || x < -40.0f || x > 520.0f) {
+        return;
+    }
+    gfx_fill_rect((int)x - 1, ARENA_GROUND_TOP + 10, 3, (int)(y_ground - ARENA_GROUND_TOP) + 30, C_GOLD);
+    gfx_fill_rect((int)x + 2, ARENA_GROUND_TOP + 10, 34, 16, C_GOLD);
+    gfx_text((int)x + 5, ARENA_GROUND_TOP + 14, s_target.label, 1, C_BLACK);
+    gfx_text((int)x + 5, ARENA_GROUND_TOP + 30, s_target.who, 1, C_GOLD);
+}
+
 void arena_rival_times(int ev, const float def[3], float out[3])
 {
     static const float k[3] = {0.97f, 1.01f, 1.07f};
+    static const float kt[3] = {1.0f, 1.02f, 1.06f};
+    if (s_target.perf > 0.0f) {
+        for (int i = 0; i < 3; i++) {
+            out[i] = s_target.perf * kt[i];
+        }
+        return;
+    }
     const score_table_t *t = scores_get(ev);
     for (int i = 0; i < 3; i++) {
         out[i] = (t && t->n > 0 && t->e[0].perf > 0.0f) ? t->e[0].perf * k[i] : def[i];

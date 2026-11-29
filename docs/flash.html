@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fallback Flasher</title>
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .wrap { max-width: 760px; margin: 0 auto; padding: 32px 16px; }
+    label { display: block; margin: 10px 0; }
+    #log { background: #0008; border-radius: 8px; padding: 12px; height: 260px; overflow: auto; font: 13px/1.4 ui-monospace, monospace; white-space: pre-wrap; }
+    progress { width: 100%; height: 18px; margin: 12px 0; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <p><a href="index.html">&larr; Stickman Decathlon</a></p>
+  <h2>Fallback flasher</h2>
+  <p>Talks to the ESP32-S31 ROM loader directly with <a href="https://github.com/espressif/esptool-js">esptool-js</a>. Put the board in download mode first: hold <kbd>BOOT</kbd>, tap <kbd>POWER</kbd>, release <kbd>BOOT</kbd>.</p>
+  <label><input type="checkbox" id="nostub" checked> No stub (slower, uses only the chip's own ROM loader, same as <code>esptool --no-stub</code>)</label>
+  <label><input type="checkbox" id="full"> Clean install (erases records, athletes and Wi-Fi)</label>
+  <p><button class="btn big" id="go">Connect &amp; flash</button></p>
+  <progress id="bar" max="1" value="0"></progress>
+  <div id="log"></div>
+</div>
+<script type="module">
+import { ESPLoader, Transport } from "https://cdn.jsdelivr.net/npm/esptool-js@0.7.1/bundle.js";
+
+const log = (s) => { const el = document.getElementById("log"); el.textContent += s + "\n"; el.scrollTop = el.scrollHeight; };
+const term = { clean() {}, writeLine: log, write: (s) => log(s) };
+
+async function fetchBin(path) {
+  const r = await fetch(path);
+  if (!r.ok) throw new Error(`could not download ${path}`);
+  return new Uint8Array(await r.arrayBuffer());
+}
+
+document.getElementById("go").onclick = async () => {
+  if (!("serial" in navigator)) { log("This browser has no WebSerial. Use Chrome or Edge on a computer."); return; }
+  const btn = document.getElementById("go");
+  btn.disabled = true;
+  let transport;
+  try {
+    const port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x303a }] });
+    transport = new Transport(port, false);
+    const loader = new ESPLoader({ transport, baudrate: 460800, romBaudrate: 460800, terminal: term });
+    const noStub = document.getElementById("nostub").checked;
+    if (noStub) loader.runStub = async () => loader.chip;   // stay on the ROM loader
+    const chip = await loader.main("no_reset");
+    log(`Connected: ${chip}`);
+    const m = await (await fetch("firmware/manifest.json")).json();
+    const files = document.getElementById("full").checked
+      ? [{ data: await fetchBin("firmware/stickman-decathlon-full.bin"), address: 0x2000 }]
+      : await Promise.all(m.builds[0].parts.map(async (p) => ({ data: await fetchBin("firmware/" + p.path), address: p.offset })));
+    log(`Writing ${files.length} file(s), firmware ${m.version}…`);
+    const total = files.reduce((n, f) => n + f.data.length, 0);
+    const done = new Array(files.length).fill(0);
+    await loader.writeFlash({
+      fileArray: files, flashMode: "keep", flashFreq: "keep", flashSize: "keep",
+      eraseAll: false, compress: !noStub,
+      reportProgress: (i, written) => { done[i] = written; document.getElementById("bar").value = done.reduce((a, b) => a + b, 0) / total; },
+    });
+    log("Done! Restarting the board…");
+    await loader.after("hard_reset");
+    log("If the game doesn't start by itself, tap POWER.");
+  } catch (e) {
+    log("Error: " + (e.message || e));
+  } finally {
+    try { await transport?.disconnect(); } catch (_) {}
+    btn.disabled = false;
+  }
+};
+</script>
+</body>
+</html>

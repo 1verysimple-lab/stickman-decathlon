@@ -263,6 +263,7 @@ static void render(void)
         stick_pose_victory(&p, Q.t);
     }
     const float ax = sx_of(0.0f);
+    arena_target_line(sx_of(arena_target()), GROUND_Y);
     stick_shadow(ax, GROUND_Y, 1.0f);
     if (gfx_clip_y0() == 0) {
         const float k = Q.ph == PH_SPIN ? arena_clampf(fabsf(Q.rate) / 320.0f, 0.0f, 1.0f) : 0.0f;
@@ -326,6 +327,7 @@ static float result(void)
 }
 
 const event_def_t ev_hammer = {
+    .key = "hammer", .rules = 1,
     .state = &Q, .state_size = sizeof(Q),
     .name = "HAMMER THROW",
     .how = {"TILT TO ROLL THE BALL", "AROUND THE RING FAST", "TAP TO THROW WHEN IT", "PASSES THE GREEN ZONE"},

@@ -36,8 +36,18 @@ static inline float arena_clampf(float v, float lo, float hi)
     return v < lo ? lo : (v > hi ? hi : v);
 }
 /** Rival finish times for a timed event. With no record yet they are `def`;
- *  once you have a PB they chase it: 3% faster, 1% slower and 7% slower. */
+ *  once you have a PB they chase it: 3% faster, 1% slower and 7% slower.
+ *  With an online target set (world / nation / region record) the leader
+ *  runs the record itself and the others trail it by 2% and 6%. */
 void arena_rival_times(int ev, const float def[3], float out[3]);
+
+/** The record to compete against this event (set by the app before start):
+ *  perf < 0 = none (race your PB). `label` e.g. "WR", `who` e.g. "BOLT us". */
+void arena_set_target(float perf, const char *label, const char *who);
+float arena_target(void);
+const char *arena_target_label(void);
+/** Field events: a flagged record line at screen x (only if a target is set). */
+void arena_target_line(float x, float y_ground);
 /** True if rows [y0, y1) overlap the strip being drawn. */
 bool arena_rows(int y0, int y1);
 

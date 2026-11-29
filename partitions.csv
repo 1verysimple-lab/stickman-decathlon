@@ -1,5 +1,10 @@
-# Name,   Type, SubType, Offset,  Size, Flags
-# 16 MB flash (GD25Q128): one big factory app (8 MB) + NVS + PHY init, rest free for later.
-nvs,      data, nvs,     ,        0x6000,
-phy_init, data, phy,     ,        0x1000,
-factory,  app,  factory, ,        8M,
+# Name,   Type, SubType, Offset,   Size,    Flags
+# 16 MB NOR flash (GD25Q128). NVS stays at 0x9000 forever so saves (records,
+# athletes, Wi-Fi) survive every update. Two app slots for future over-the-air
+# updates, and a separate NVS partition for the online leaderboard cache.
+nvs,      data, nvs,     0x9000,   0x6000,
+phy_init, data, phy,     0xf000,   0x1000,
+otadata,  data, ota,     0x10000,  0x2000,
+ota_0,    app,  ota_0,   0x20000,  3M,
+ota_1,    app,  ota_1,   0x320000, 3M,
+lb,       data, nvs,     0x620000, 0x40000,

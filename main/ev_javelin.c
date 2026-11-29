@@ -338,6 +338,7 @@ static void draw_athlete(void)
             p.elb[1] = 0.5f;
         }
     }
+    arena_target_line(sx_of(LINE_D + arena_target()), GROUND_Y);
     stick_shadow(x, GROUND_Y, 0.9f);
     if (gfx_clip_y0() == 0) {
         stick_ribbon_follow(&J.rib, x, GROUND_Y, 0.9f, &p, -J.v * PPM, 0.0f, J.fdt);
@@ -394,6 +395,7 @@ static float result(void)
 }
 
 const event_def_t ev_javelin = {
+    .key = "javelin", .rules = 1,
     .state = &J, .state_size = sizeof(J),
     .name = "JAVELIN",
     .how = {"TILT L + R TO RUN UP", "TIP FORWARD/BACK TO", "AIM ~36 DEG, THRUST", "THE BOARD ON THE CUE"},

@@ -341,6 +341,7 @@ static void render(void)
         gfx_line(hx, hy, ox, oy, 2.0f, RGB(255, 230, 200));
         gfx_fill_ellipse(ox, oy, 8, 3, disc);
     }
+    arena_target_line(sx_of(arena_target()), GROUND_Y);
     stick_shadow(ax, GROUND_Y, 1.0f);
     if (gfx_clip_y0() == 0) {
         const float air = spinning ? -c * Q.spin * 320.0f : 0.0f;   /* flung out against the turn */
@@ -400,6 +401,7 @@ static float result(void)
 }
 
 const event_def_t ev_discus = {
+    .key = "discus", .rules = 1,
     .state = &Q, .state_size = sizeof(Q),
     .name = "DISCUS",
     .how = {"SHAKE AS FAST AS YOU CAN", "TO SPIN UP - ON THE BUZZ", "GIVE IT ONE HARD PUNCH!", "SPIN + PUNCH = DISTANCE"},

@@ -679,6 +679,7 @@ static int place(void)
 }
 
 const event_def_t ev_cycle = {
+    .key = "cycle", .rules = 1,
     .state = &C, .state_size = sizeof(C), .replay_secs = 6.0f,
     .name = "CYCLING 750 M",
     .how = {"STRAIGHTS: TILT L/R = PEDAL", "START SLOW, KEEP THE RHYTHM", "BENDS: HOLD A TILT TO STEER", "3 LAPS - STAY ON THE LINE"},
