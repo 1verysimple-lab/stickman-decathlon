@@ -184,19 +184,22 @@ static void ride(float dt, bool tap)
     const float r = ROLL_SIGN * (motion_roll() - K.roll0);
     K.bump_t -= dt;
     if (K.bump_t <= 0.0f) {
-        K.bump_t = 0.7f + arena_frand() * 0.8f;
-        K.bal_v += (arena_frand() - 0.5f) * (0.7f + 0.04f * K.v);   /* gentle bumps */
+        K.bump_t = 0.8f + arena_frand() * 0.9f;
+        K.bal_v += (arena_frand() - 0.5f) * (0.5f + 0.03f * K.v);   /* small bumps */
     }
-    /* mildly tippy, strong correction from your tilt, well damped */
-    K.bal_v += (1.2f * K.bal - 13.0f * r - 2.8f * K.bal_v) * dt;
+    /* barely tippy, strong correction from your tilt, well damped */
+    K.bal_v += (0.6f * K.bal - 13.0f * r - 3.5f * K.bal_v) * dt;
     K.bal += K.bal_v * dt;
-    if (fabsf(K.bal) > 0.65f && !K.warned) {
+    if (K.run == 0) {
+        K.bal = arena_clampf(K.bal, -0.95f, 0.95f);   /* practice run: can't fall */
+    }
+    if (fabsf(K.bal) > 0.8f && !K.warned) {
         K.warned = true;
         cue(CUE_HEARTBEAT);   /* felt warning: you're about to go over */
-    } else if (fabsf(K.bal) < 0.4f) {
+    } else if (fabsf(K.bal) < 0.5f) {
         K.warned = false;
     }
-    if (fabsf(K.bal) >= 1.0f) {
+    if (fabsf(K.bal) >= 1.25f) {
         K.score = 0.0f;
         board_haptic_rumble(400, 1.0f);
         audio_tone(260.0f, 70.0f, 400, 0.7f);
@@ -371,9 +374,13 @@ static bool update(float dt, const ev_input_t *in)
             audio_tone(500.0f, 300.0f, 120, 0.4f);
         }
         break;
-    case PH_RIDE:
-        ride(dt, in->tap || in->btn_ai);
+    case PH_RIDE: {
+        /* practice run: slow motion inside the pop window so the timing can be learned */
+        const float to_lip = LIP_X - K.x;
+        const bool window = !K.popped && to_lip >= 0.0f && to_lip <= POP_WIN + 1.0f;
+        ride(K.run == 0 && window ? dt * 0.35f : dt, in->tap || in->btn_ai);
         break;
+    }
     case PH_AIR:
         air(dt);
         break;
@@ -446,6 +453,16 @@ static void draw_course(void)
     /* the deck at the top and the kicker's back wall */
     const float lx = sx_of(LIP_X);
     gfx_fill_rect((int)lx - 3, (int)sy_of(KICK_H), 4, (int)(sy_of(0.0f) - sy_of(KICK_H)), RGB(90, 90, 100));
+    /* POP ZONE painted on the kicker, brightest at the lip, with a TAP flag */
+    for (float x = LIP_X - POP_WIN; x < LIP_X; x += 0.2f) {
+        const float k = 1.0f - (LIP_X - x) / POP_WIN;
+        gfx_line(sx_of(x), sy_of(course_h(x)), sx_of(x + 0.2f), sy_of(course_h(x + 0.2f)), 6.0f,
+                 k > 0.6f ? C_GREEN : RGB(60, 150, 80));
+    }
+    const float fy = sy_of(KICK_H);
+    gfx_fill_rect((int)lx - 2, (int)fy - 46, 3, 46, C_WHITE);
+    gfx_fill_rect((int)lx + 1, (int)fy - 46, 30, 16, C_GREEN);
+    gfx_text((int)lx + 4, (int)fy - 42, "TAP", 1, C_BLACK);
 }
 
 static void draw_rider(void)
@@ -511,9 +528,21 @@ static void render(void)
             gfx_fill_rect(140, 36, 200, 12, C_DARK);
             gfx_fill_rect(210, 36, 60, 12, RGB(40, 110, 60));
             const int bx = 240 + (int)(arena_clampf(K.bal, -1.0f, 1.0f) * 100.0f);
-            gfx_fill_rect(bx - 3, 32, 6, 20, fabsf(K.bal) > 0.65f ? C_RED : C_WHITE);
+            gfx_fill_rect(bx - 3, 32, 6, 20, fabsf(K.bal) > 0.8f ? C_RED : C_WHITE);
             snprintf(buf, sizeof(buf), "%.0f KM/H", K.v * 3.6f);
             gfx_text(LCD_W - 16 - gfx_text_width(buf, 2), 34, buf, 2, C_WHITE);
+            /* pop timing bar: marker slides towards the green window at the lip */
+            const float to_lip = LIP_X - K.x;
+            if (to_lip < 12.0f && !K.popped) {
+                const int x0 = 40, w = 400, y = 60;
+                const float span = 12.0f;
+                gfx_fill_rect(x0 - 2, y - 2, w + 4, 18, C_DARK);
+                const int g0 = x0 + (int)(w * (span - POP_WIN) / span);
+                gfx_fill_rect(g0, y, x0 + w - g0, 14, RGB(40, 110, 60));
+                gfx_fill_rect(x0 + w - (int)(w * 0.5f * POP_WIN / span), y, (int)(w * 0.5f * POP_WIN / span), 14, C_GREEN);
+                const int mx = x0 + (int)(w * arena_clampf((span - to_lip) / span, 0.0f, 1.0f));
+                gfx_fill_rect(mx - 3, y - 5, 6, 24, C_WHITE);
+            }
         } else if (K.ph == PH_AIR) {
             snprintf(buf, sizeof(buf), "AIR %.1f S", K.air_t);
             gfx_text(LCD_W - 16 - gfx_text_width(buf, 2), 34, buf, 2, C_CYAN);
@@ -521,6 +550,17 @@ static void render(void)
             snprintf(buf, sizeof(buf), "BEST %.1f", K.best);
             gfx_text(LCD_W - 16 - gfx_text_width(buf, 2), 34, buf, 2, C_GOLD);
         }
+    }
+    if (K.ph == PH_RIDE && !K.popped) {
+        const float to_lip = LIP_X - K.x;
+        if (to_lip >= 0.0f && to_lip <= POP_WIN && ((int)(K.t * 8.0f) & 1)) {
+            gfx_text_c(240, 150, "TAP!", 6, C_GREEN);
+        } else if (K.run == 0 && to_lip > POP_WIN && to_lip < 8.0f) {
+            gfx_text_c(240, 150, "GET READY TO TAP", 2, C_WHITE);
+        }
+    }
+    if (K.ph == PH_RIDE && K.run == 0 && K.t < 3.0f) {
+        gfx_text_c(240, 190, "PRACTICE RUN", 2, C_CYAN);
     }
     if (K.msg && K.msg_t > 0.0f) {
         gfx_text_c(240, K.ph == PH_AIR ? 66 : 110, K.msg, K.ph == PH_LAND || K.ph == PH_DONE ? 4 : 3, K.msg_col);
