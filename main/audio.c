@@ -92,6 +92,24 @@ typedef struct {
     int total;
 } tone_t;
 
+typedef struct {
+    const uint8_t *ev;     /* (note, ticks) pairs */
+    int n, i;
+    int left;              /* samples left in the current note */
+    int len;               /* samples in the current note */
+    float inc, phase;
+    int note;
+} tune_voice_t;
+
+static struct {
+    tune_voice_t v[2];     /* 0 = melody (pulse), 1 = bass (triangle) */
+    bool on;
+    float gain, fade;      /* fade 1 = playing, ramps to 0 when stopping */
+    bool stopping;
+} s_tune;
+
+#define TICK_SAMPLES (SAMPLE_RATE / 100)
+
 static clip_t s_clips[SND_COUNT_];
 static voice_t s_voice[NVOICE];
 static tone_t s_tone[NTONE];
@@ -191,6 +209,93 @@ void audio_play_pitch(sound_t snd, float gain, float pitch)
     }
     s_voice[best] = (voice_t){.clip = c, .pos = (float)c->start, .rate = pitch, .gain = gain};
     portEXIT_CRITICAL(&s_lock);
+}
+
+static void tune_next(tune_voice_t *v)
+{
+    if (v->i >= v->n) {
+        v->ev = NULL;
+        return;
+    }
+    v->note = v->ev[2 * v->i];
+    v->len = v->left = v->ev[2 * v->i + 1] * TICK_SAMPLES;
+    v->inc = v->note ? 440.0f * powf(2.0f, (v->note - 69) / 12.0f) / SAMPLE_RATE : 0.0f;
+    v->i++;
+}
+
+void audio_tune_play(const uint8_t *mel, int nmel, const uint8_t *bas, int nbas, float gain)
+{
+    portENTER_CRITICAL(&s_lock);
+    memset(&s_tune, 0, sizeof(s_tune));
+    s_tune.v[0] = (tune_voice_t){.ev = mel, .n = nmel};
+    s_tune.v[1] = (tune_voice_t){.ev = bas, .n = nbas};
+    tune_next(&s_tune.v[0]);
+    tune_next(&s_tune.v[1]);
+    s_tune.gain = gain;
+    s_tune.fade = 1.0f;
+    s_tune.on = true;
+    portEXIT_CRITICAL(&s_lock);
+}
+
+void audio_tune_stop(void)
+{
+    s_tune.stopping = true;
+}
+
+bool audio_tune_playing(void)
+{
+    return s_tune.on;
+}
+
+/* Mix the anthem into acc[]: pulse melody + triangle bass, short attack and a
+ * little release at the end of every note so repeated notes are heard. */
+static void tune_mix(float *acc, int frames, bool on)
+{
+    if (!s_tune.on) {
+        return;
+    }
+    for (int k = 0; k < 2; k++) {
+        tune_voice_t *v = &s_tune.v[k];
+        for (int i = 0; i < frames && v->ev; i++) {
+            if (v->left <= 0) {
+                tune_next(v);
+                if (!v->ev) {
+                    break;
+                }
+            }
+            const int age = v->len - v->left;
+            float env = age < 64 ? age / 64.0f : 1.0f;
+            if (age > 64) {
+                env = age < 3264 ? 1.0f - 0.35f * (age - 64) / 3200.0f : 0.65f;   /* decay to sustain */
+            }
+            if (v->left < 240) {
+                env *= v->left / 240.0f;                             /* release */
+            }
+            v->phase += v->inc;
+            if (v->phase >= 1.0f) {
+                v->phase -= 1.0f;
+            }
+            float w;
+            if (k == 0) {
+                w = (v->phase < 0.25f ? 1.0f : -0.33f) * 0.55f;      /* 25% pulse */
+            } else {
+                w = (v->phase < 0.5f ? 4.0f * v->phase - 1.0f : 3.0f - 4.0f * v->phase) * 0.9f;   /* triangle */
+            }
+            if (v->note && on) {
+                acc[i] += w * env * s_tune.gain * s_tune.fade * 9000.0f;
+            }
+            v->left--;
+        }
+    }
+    if (s_tune.stopping) {
+        s_tune.fade -= (float)frames / (0.2f * SAMPLE_RATE);
+        if (s_tune.fade <= 0.0f) {
+            s_tune.on = false;
+        }
+    }
+    if (!s_tune.v[0].ev && !s_tune.v[1].ev) {
+        s_tune.on = false;
+    }
 }
 
 void audio_play(sound_t snd, float gain)
@@ -299,6 +404,7 @@ static void mixer_task(void *arg)
                 tn->active = false;
             }
         }
+        tune_mix(acc, MIX_FRAMES, on);
         portEXIT_CRITICAL(&s_lock);
 
         /* Subtle speed-reactive water rush ambience (band-shaped noise). */

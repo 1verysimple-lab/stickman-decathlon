@@ -662,6 +662,20 @@ static float result(void)
     return C.fin;
 }
 
+static int place(void)
+{
+    if (C.fin < 0.0f) {
+        return NRIVAL + 1;
+    }
+    int p = 1;
+    for (int i = 0; i < NRIVAL; i++) {
+        if (C.rv[i].fin >= 0.0f && C.rv[i].fin < C.fin) {
+            p++;
+        }
+    }
+    return p;
+}
+
 const event_def_t ev_cycle = {
     .name = "CYCLING 750 M",
     .how = {"STRAIGHTS: TILT L/R = PEDAL", "START SLOW, KEEP THE RHYTHM", "BENDS: HOLD A TILT TO STEER", "3 LAPS - STAY ON THE LINE"},
@@ -673,4 +687,5 @@ const event_def_t ev_cycle = {
     .update = update,
     .render = render,
     .result = result,
+    .place = place,
 };

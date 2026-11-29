@@ -26,6 +26,8 @@
 #include "game.h"
 #include "arena.h"
 #include "app.h"
+#include "countries.h"
+#include "players.h"
 
 static const char *TAG = "app";
 
@@ -45,7 +47,10 @@ static const char *TAG = "app";
 #define C_RED     RGB(229, 57, 53)
 #define C_ORANGE  RGB(255, 140, 0)
 
-typedef enum { SC_MENU, SC_EVENTS, SC_INTRO, SC_PLAY, SC_RESULT, SC_SUMMARY, SC_RECORDS, SC_SETTINGS } scene_t;
+typedef enum {
+    SC_MENU, SC_EVENTS, SC_INTRO, SC_PLAY, SC_RESULT, SC_SUMMARY, SC_RECORDS, SC_SETTINGS,
+    SC_PLAYERS, SC_NAME, SC_COUNTRY, SC_CARD,
+} scene_t;
 
 static const char *s_ev_names[EV_COUNT] = {
     "100 M DASH", "CYCLING 750M", "SHOT PUT", "SKATEBOARD", "SWIM 200 M",
@@ -68,7 +73,36 @@ static struct {
     int deca_total, deca_rank;
     bool confirm_reset;
     float jog_x, jog_ph;     /* menu mascot */
+    int place;               /* race finish (1 = won), 0 = not a race */
+    bool anthem;             /* our anthem is playing on this screen */
+    /* athlete editor */
+    int edit_slot;
+    char edit_name[PLAYER_NAME_LEN + 1];
+    int edit_country;        /* carousel index */
+    float car_pos;           /* carousel position (eases to edit_country) */
+    float car_rest;          /* time resting on one flag (anthem preview) */
+    float tilt0, tilt_rep;   /* carousel tilt baseline, repeat timer */
+    int confirm_del;         /* athlete slot waiting for a second tap, -1 none */
+    struct { float x, y, vx, vy, rot; uint16_t c; } conf[40];   /* card confetti */
 } A;
+
+static uint8_t my_country(void)
+{
+    const player_t *p = player_active();
+    return p ? p->country : COUNTRY_NONE;
+}
+
+static const char *my_name(void)
+{
+    const player_t *p = player_active();
+    return p ? p->name : "YOU";
+}
+
+static uint16_t my_jersey(void)
+{
+    const uint8_t c = my_country();
+    return c < g_country_count ? g_countries[c].main : RGB(255, 214, 60);
+}
 
 /* ---------- UI helpers ---------- */
 
@@ -100,6 +134,17 @@ static void go(scene_t sc)
     A.sc = sc;
     A.t = 0.0f;
     A.confirm_reset = false;
+    A.confirm_del = -1;
+    A.anthem = false;
+    audio_tune_stop();   /* scenes that want an anthem start it after go() */
+}
+
+static void play_my_anthem(float gain)
+{
+    if (my_country() < g_country_count) {
+        country_anthem_play(my_country(), gain);
+        A.anthem = true;
+    }
 }
 
 static void background(void)
@@ -117,7 +162,7 @@ static void mascot(void)
     stick_pose_t p;
     stick_pose_run(&p, A.jog_ph, 0.35f);
     stick_shadow(A.jog_x, 416, 0.8f);
-    stick_draw(A.jog_x, 416, 0.8f, &p, C_YELLOW, C_WHITE);
+    stick_draw(A.jog_x, 416, 0.8f, &p, my_jersey(), C_WHITE);
 }
 
 static int first_event(void)
@@ -174,22 +219,90 @@ static void finish_event(void)
     const event_def_t *ev = g_events[A.ev];
     A.perf = ev->result();
     A.pts = event_points(ev, A.perf);
-    A.rank = A.perf >= 0.0f ? scores_submit(A.ev, A.perf, A.pts, "YOU") : -1;
+    A.rank = A.perf >= 0.0f ? scores_submit(A.ev, A.perf, A.pts, my_name(), my_country()) : -1;
+    A.place = (ev->place && A.perf >= 0.0f) ? ev->place() : 0;
     if (A.deca) {
         A.deca_pts[A.ev] = A.pts;
         A.deca_done[A.ev] = true;
     }
-    if (A.rank == 0) {
-        audio_play(SND_FANFARE, 0.6f);
-        audio_play(SND_CHEER, 0.5f);
+    ESP_LOGI(TAG, "%s: perf %.2f -> %d pts (rank %d, place %d)", ev->name, A.perf, A.pts, A.rank, A.place);
+    go(SC_RESULT);
+    /* a win or a record: your anthem (or the fanfare if you have no nation yet) */
+    const bool glory = A.rank == 0 || A.place == 1;
+    if (glory) {
+        audio_play(SND_CHEER, 0.45f);
         board_vibrate(200);
+        if (my_country() < g_country_count) {
+            play_my_anthem(0.55f);
+        } else {
+            audio_play(SND_FANFARE, 0.6f);
+        }
     } else if (A.perf < 0.0f) {
         audio_play(SND_OOH, 0.55f);
     } else if (A.pts >= 850) {
         audio_play(SND_CHEER, 0.45f);
     }
-    ESP_LOGI(TAG, "%s: perf %.2f -> %d pts (rank %d)", ev->name, A.perf, A.pts, A.rank);
-    go(SC_RESULT);
+}
+
+/* athlete screens */
+static const rect_t R_CHIP = {100, 128, 280, 40};
+#define KEY_COLS 7
+static const char *const s_keys = "ABCDEFGHIJKLMNOPQRSTUVWXYZ-.0123456789";   /* + SPACE, DEL */
+#define NKEYS 38
+
+static rect_t key_rect(int i)
+{
+    if (i >= NKEYS) {   /* SPACE (i = NKEYS) and DEL (i = NKEYS + 1) share the last row */
+        return (rect_t){23 + (i == NKEYS ? 3 : 5) * 62, 112 + 5 * 46, 2 * 62 - 4, 42};
+    }
+    return (rect_t){23 + (i % KEY_COLS) * 62, 112 + (i / KEY_COLS) * 46, 58, 42};
+}
+
+static rect_t athlete_card(int i)
+{
+    return (rect_t){24, 60 + i * 84, 432, 76};
+}
+
+static void open_editor(int slot)
+{
+    const player_t *p = player_get(slot);
+    A.edit_slot = slot;
+    snprintf(A.edit_name, sizeof(A.edit_name), "%s", p && p->name[0] ? p->name : "");
+    A.edit_country = (p && p->name[0] && p->country < g_country_count) ? p->country : 0;
+    A.car_pos = (float)A.edit_country;
+    go(SC_NAME);
+}
+
+static void start_card(void)
+{
+    go(SC_CARD);
+    const country_t *c = &g_countries[my_country() < g_country_count ? my_country() : 0];
+    for (int i = 0; i < 40; i++) {
+        A.conf[i].x = 240.0f + (arena_frand() - 0.5f) * 80.0f;
+        A.conf[i].y = 120.0f;
+        A.conf[i].vx = (arena_frand() - 0.5f) * 420.0f;
+        A.conf[i].vy = -150.0f - arena_frand() * 300.0f;
+        A.conf[i].rot = arena_frand() * 6.28f;
+        A.conf[i].c = i % 3 == 0 ? c->main : (i % 3 == 1 ? c->second : C_WHITE);
+    }
+    audio_play(SND_CHEER, 0.5f);
+    play_my_anthem(0.6f);
+    board_vibrate(150);
+}
+
+static void carousel_step(int d)
+{
+    A.edit_country = (A.edit_country + d + g_country_count) % g_country_count;
+    /* keep car_pos continuous across the wrap */
+    if (A.edit_country - A.car_pos > g_country_count / 2) {
+        A.car_pos += g_country_count;
+    } else if (A.car_pos - A.edit_country > g_country_count / 2) {
+        A.car_pos -= g_country_count;
+    }
+    A.car_rest = 0.0f;
+    audio_tune_stop();
+    audio_play_pitch(SND_CLACK, 0.5f, 1.2f);
+    board_vibrate(12);
 }
 
 static void update(float dt)
@@ -203,7 +316,14 @@ static void update(float dt)
 
     switch (A.sc) {
     case SC_MENU:
-        if (hit(R_DECA)) {
+        if (hit(R_CHIP)) {
+            click();
+            if (player_active()) {
+                go(SC_PLAYERS);
+            } else {
+                open_editor(0);
+            }
+        } else if (hit(R_DECA)) {
             click();
             memset(A.deca_pts, 0, sizeof(A.deca_pts));
             memset(A.deca_done, 0, sizeof(A.deca_done));
@@ -269,10 +389,11 @@ static void update(float dt)
                     for (int i = 0; i < EV_COUNT; i++) {
                         A.deca_total += A.deca_pts[i];
                     }
-                    A.deca_rank = scores_submit(EV_COUNT, (float)A.deca_total, A.deca_total, "YOU");
+                    A.deca_rank = scores_submit(EV_COUNT, (float)A.deca_total, A.deca_total, my_name(), my_country());
+                    go(SC_SUMMARY);
                     audio_play(SND_HORN, 0.5f);
                     audio_play(SND_CHEER, 0.6f);
-                    go(SC_SUMMARY);
+                    play_my_anthem(0.55f);
                 }
             } else if (hit(R_LEFT)) {
                 click();
@@ -314,6 +435,120 @@ static void update(float dt)
         }
         break;
 
+    case SC_PLAYERS:
+        for (int i = 0; i < PLAYER_MAX; i++) {
+            const rect_t r = athlete_card(i);
+            const player_t *p = player_get(i);
+            const rect_t del = {r.x + r.w - 64, r.y + 12, 52, 52};
+            const rect_t edit = {r.x + r.w - 128, r.y + 12, 58, 52};
+            if (!p->name[0]) {
+                if (hit(r)) {
+                    click();
+                    open_editor(i);
+                }
+            } else if (hit(del)) {
+                click();
+                if (A.confirm_del == i) {
+                    player_delete(i);
+                    A.confirm_del = -1;
+                    audio_tone(300.0f, 150.0f, 200, 0.5f);
+                } else {
+                    A.confirm_del = i;
+                }
+            } else if (hit(edit)) {
+                click();
+                open_editor(i);
+            } else if (hit(r)) {
+                click();
+                player_set_active(i);
+                A.confirm_del = -1;
+                audio_play_pitch(SND_BELL, 0.4f, 1.3f);
+            }
+        }
+        if (hit((rect_t){170, 404, 140, 48}) || A.in.btn_boot) {
+            click();
+            go(SC_MENU);
+        }
+        break;
+
+    case SC_NAME: {
+        const int len = (int)strlen(A.edit_name);
+        for (int i = 0; i < NKEYS + 2; i++) {
+            if (!hit(key_rect(i))) {
+                continue;
+            }
+            if (i == NKEYS + 1) {                       /* DEL */
+                if (len > 0) {
+                    A.edit_name[len - 1] = 0;
+                    audio_tone(500.0f, 300.0f, 50, 0.35f);
+                }
+            } else if (len < PLAYER_NAME_LEN && (i < NKEYS || len > 0)) {   /* no leading space */
+                A.edit_name[len] = i < NKEYS ? s_keys[i] : ' ';
+                A.edit_name[len + 1] = 0;
+                audio_tone(600.0f + 40.0f * (i % 13), 900.0f + 40.0f * (i % 13), 35, 0.3f);
+            }
+            board_vibrate(10);
+        }
+        if (hit((rect_t){40, 404, 190, 52}) || A.in.btn_boot) {
+            click();
+            go(player_active() ? SC_PLAYERS : SC_MENU);
+        } else if ((hit((rect_t){250, 404, 190, 52}) || A.in.btn_ai) && len > 0) {
+            /* trim a trailing space */
+            if (A.edit_name[len - 1] == ' ') {
+                A.edit_name[len - 1] = 0;
+            }
+            click();
+            go(SC_COUNTRY);
+            A.tilt0 = motion_roll();
+        }
+        break;
+    }
+
+    case SC_COUNTRY: {
+        /* tilt left / right to spin the flags; tilt further to spin faster */
+        const float tilt = -(motion_roll() - A.tilt0);   /* + = tilted right */
+        A.tilt_rep -= dt;
+        if (fabsf(tilt) > 0.22f && A.tilt_rep <= 0.0f) {
+            carousel_step(tilt > 0.0f ? 1 : -1);
+            A.tilt_rep = fabsf(tilt) > 0.45f ? 0.16f : 0.38f;
+        } else if (fabsf(tilt) < 0.12f) {
+            A.tilt_rep = 0.0f;
+        }
+        if (hit((rect_t){0, 70, 110, 200})) {
+            carousel_step(-1);
+        } else if (hit((rect_t){370, 70, 110, 200})) {
+            carousel_step(1);
+        }
+        A.car_pos += (A.edit_country - A.car_pos) * fminf(1.0f, dt * 12.0f);
+        A.car_rest += dt;
+        if (A.car_rest > 0.6f && A.car_rest - dt <= 0.6f) {
+            country_anthem_play(A.edit_country, 0.45f);   /* preview */
+        }
+        if (hit((rect_t){40, 404, 190, 52}) || A.in.btn_boot) {
+            click();
+            go(SC_NAME);
+        } else if (hit((rect_t){250, 404, 190, 52}) || A.in.btn_ai) {
+            player_save(A.edit_slot, A.edit_name, (uint8_t)A.edit_country);
+            ESP_LOGI(TAG, "athlete %d: %s (%s)", A.edit_slot, A.edit_name, g_countries[A.edit_country].ioc);
+            start_card();
+        }
+        break;
+    }
+
+    case SC_CARD:
+        for (int i = 0; i < 40; i++) {
+            A.conf[i].vy += 520.0f * dt;
+            A.conf[i].vx *= expf(-dt * 1.5f);
+            A.conf[i].x += A.conf[i].vx * dt;
+            A.conf[i].y += A.conf[i].vy * dt;
+            A.conf[i].rot += dt * 8.0f;
+        }
+        if (A.t > 1.2f && (hit((rect_t){140, 410, 200, 52}) || A.in.btn_ai || A.in.btn_boot)) {
+            click();
+            go(SC_MENU);
+        }
+        break;
+
     case SC_SETTINGS:
         if (hit((rect_t){56, 96, 178, 52})) {
             board_haptics_enable(!board_haptics_enabled());
@@ -345,7 +580,17 @@ static void render_menu(void)
     background();
     gfx_text_c(240, 36, "STICKMAN", 6, C_YELLOW);
     gfx_text_c(240, 94, "DECATHLON", 5, C_WHITE);
-    gfx_text_c(240, 142, "10 EVENTS - MOVE THE BOARD", 2, C_CYAN);
+    /* athlete chip: flag + name, tap to change */
+    const player_t *me = player_active();
+    gfx_fill_rect(R_CHIP.x, R_CHIP.y, R_CHIP.w, R_CHIP.h, C_DARK);
+    gfx_fill_rect(R_CHIP.x, R_CHIP.y + R_CHIP.h - 2, R_CHIP.w, 2, me ? my_jersey() : C_CYAN);
+    if (me) {
+        flag_draw(me->country, R_CHIP.x + 8, R_CHIP.y + 6, 42, 28, 1.5f, A.t * 5.0f);
+        gfx_text(R_CHIP.x + 60, R_CHIP.y + 8, me->name, 3, C_WHITE);
+        gfx_text(R_CHIP.x + R_CHIP.w - 8 - gfx_text_width("SWITCH", 1), R_CHIP.y + 16, "SWITCH", 1, C_CYAN);
+    } else if (((int)(A.t * 2.0f) & 1) == 0) {
+        gfx_text_c(240, R_CHIP.y + 13, "TAP TO SIGN UP", 2, C_YELLOW);
+    }
     button(R_DECA, "DECATHLON", true, C_YELLOW);
     button(R_EVENTS, "EVENTS", false, C_CYAN);
     button(R_RECORDS, "RECORDS", false, C_CYAN);
@@ -418,6 +663,17 @@ static void render_result(void)
     gfx_text_c(240, 66, perf, 5, A.perf < 0 ? C_RED : C_YELLOW);
     snprintf(buf, sizeof(buf), "+%d PTS", A.pts);
     gfx_text_c(240, 112, buf, 3, C_GREEN);
+    if (A.place > 0) {
+        /* medal badge */
+        static const char *const pl[4] = {"1ST", "2ND", "3RD", "4TH"};
+        const uint16_t mc = A.place == 1 ? C_GOLD : A.place == 2 ? RGB(200, 205, 215) : A.place == 3 ? RGB(205, 127, 50) : C_GREY;
+        gfx_fill_circle(78, 92, 32, C_BLACK);
+        gfx_fill_circle(78, 92, 29, mc);
+        gfx_text_c(78, 84, pl[A.place < 4 ? A.place - 1 : 3], 2, C_BLACK);
+    }
+    if (my_country() < g_country_count) {
+        flag_draw(my_country(), 360, 64, 78, 52, A.anthem ? 4.0f : 0.0f, A.t * 6.0f);
+    }
     if (A.rank == 0 && ((int)(A.t * 3) & 1) == 0) {
         gfx_text_c(240, 144, "NEW RECORD!", 3, C_GOLD);
     } else if (A.rank > 0) {
@@ -429,6 +685,9 @@ static void render_result(void)
         event_format(ev, t->e[i].perf, perf, sizeof(perf));
         snprintf(buf, sizeof(buf), "%d. %-10s %s", i + 1, perf, t->e[i].name);
         gfx_text(80, 180 + i * 24, buf, 2, i == A.rank ? C_YELLOW : C_WHITE);
+        if (t->e[i].country < g_country_count) {
+            flag_draw(t->e[i].country, 46, 180 + i * 24, 24, 16, 0.0f, 0.0f);
+        }
     }
     if (A.deca) {
         button(R_LEFT, "QUIT", false, C_GREY);
@@ -464,7 +723,10 @@ static void render_summary(void)
     stick_pose_t p;
     stick_pose_victory(&p, A.t);
     stick_shadow(400, 436, 0.8f);
-    stick_draw(400, 436, 0.8f, &p, C_YELLOW, C_WHITE);
+    stick_draw(400, 436, 0.8f, &p, my_jersey(), C_WHITE);
+    if (my_country() < g_country_count) {
+        flag_draw(my_country(), 40, 404, 72, 48, 4.0f, A.t * 6.0f);
+    }
     button((rect_t){170, 404, 140, 48}, "MENU", true, C_GREEN);
 }
 
@@ -477,6 +739,13 @@ static void render_records(void)
         format_best(i, perf, sizeof(perf));
         snprintf(buf, sizeof(buf), "%-14s %s", s_ev_names[i], perf);
         gfx_text(28, 52 + i * 30, buf, 2, g_events[i] ? C_WHITE : C_GREY);
+        const score_table_t *et = scores_get(i);
+        if (et->n) {
+            if (et->e[0].country < g_country_count) {
+                flag_draw(et->e[0].country, 370, 52 + i * 30, 21, 14, 0.0f, 0.0f);
+            }
+            gfx_text(396, 54 + i * 30, et->e[0].name, 1, C_GREY);
+        }
     }
     const score_table_t *t = scores_get(EV_COUNT);
     if (t->n) {
@@ -505,7 +774,140 @@ static void render_settings(void)
     static const int secs[10] = {66, 60, 55, 50, 47, 43, 39, 37, 35, 33};
     snprintf(buf, sizeof(buf), "~%d S PER 200 M", secs[kayak_get_level() - 1]);
     gfx_text_c(240, 262, buf, 2, C_WHITE);
+    gfx_text_c(240, 320, "ANTHEM MELODIES: NATIONAL ANTHEMS OF", 1, C_GREY);
+    gfx_text_c(240, 334, "THE WORLD BY MAICARONS - CC BY 4.0", 1, C_GREY);
+    gfx_text_c(240, 348, "REDUCED TO CHIPTUNE MELODY + BASS", 1, C_GREY);
     button((rect_t){170, 404, 140, 48}, "BACK", false, C_GREY);
+}
+
+/* ---------- athlete screens ---------- */
+
+static void render_players(void)
+{
+    background();
+    gfx_text_c(240, 16, "ATHLETES", 4, C_YELLOW);
+    for (int i = 0; i < PLAYER_MAX; i++) {
+        const rect_t r = athlete_card(i);
+        const player_t *p = player_get(i);
+        const bool act = i == player_active_index();
+        gfx_fill_rect(r.x, r.y, r.w, r.h, act ? RGB(30, 50, 96) : C_DARK);
+        if (!p->name[0]) {
+            gfx_fill_rect(r.x, r.y, 4, r.h, C_GREY);
+            gfx_text_c(240, r.y + 30, "+ NEW ATHLETE", 2, C_CYAN);
+            continue;
+        }
+        const uint16_t jc = p->country < g_country_count ? g_countries[p->country].main : C_GREY;
+        gfx_fill_rect(r.x, r.y, 6, r.h, jc);
+        flag_draw(p->country, r.x + 16, r.y + 14, 72, 48, act ? 3.0f : 0.0f, A.t * 6.0f + i);
+        gfx_text(r.x + 102, r.y + 12, p->name, 3, C_WHITE);
+        gfx_text(r.x + 102, r.y + 44, p->country < g_country_count ? g_countries[p->country].name : "NO NATION", 2,
+                 act ? C_GOLD : C_GREY);
+        button((rect_t){r.x + r.w - 128, r.y + 12, 58, 52}, "EDIT", false, C_CYAN);
+        button((rect_t){r.x + r.w - 64, r.y + 12, 52, 52}, A.confirm_del == i ? "OK?" : "X", A.confirm_del == i, C_RED);
+    }
+    gfx_text_c(240, 388, "TAP AN ATHLETE TO PLAY AS THEM", 1, C_CYAN);
+    button((rect_t){170, 404, 140, 48}, "BACK", false, C_GREY);
+}
+
+static void render_name(void)
+{
+    background();
+    gfx_text_c(240, 10, "ATHLETE NAME", 3, C_YELLOW);
+    /* eight letter slots */
+    const int cw = 44, x0 = 240 - 4 * cw;
+    const int len = (int)strlen(A.edit_name);
+    for (int i = 0; i < PLAYER_NAME_LEN; i++) {
+        const int x = x0 + i * cw;
+        gfx_fill_rect(x + 4, 96, cw - 8, 4, i == len && ((int)(A.t * 3.0f) & 1) ? C_YELLOW : C_GREY);
+        if (i < len) {
+            char ch[2] = {A.edit_name[i], 0};
+            gfx_text_c(x + cw / 2, 56, ch, 5, C_WHITE);
+        }
+    }
+    for (int i = 0; i < NKEYS + 2; i++) {
+        const rect_t r = key_rect(i);
+        const bool down = A.touching && A.in.tx >= r.x && A.in.tx < r.x + r.w && A.in.ty >= r.y && A.in.ty < r.y + r.h;
+        gfx_fill_rect(r.x, r.y, r.w, r.h, down ? C_CYAN : C_DARK);
+        gfx_fill_rect(r.x, r.y + r.h - 3, r.w, 3, i >= NKEYS ? C_ORANGE : RGB(40, 70, 130));
+        if (i < NKEYS) {
+            char ch[2] = {s_keys[i], 0};
+            gfx_text_c(r.x + r.w / 2, r.y + 10, ch, 3, down ? C_BLACK : C_WHITE);
+        } else {
+            gfx_text_c(r.x + r.w / 2, r.y + 13, i == NKEYS ? "SPACE" : "DEL", 2, down ? C_BLACK : C_WHITE);
+        }
+    }
+    button((rect_t){40, 404, 190, 52}, "BACK", false, C_GREY);
+    button((rect_t){250, 404, 190, 52}, "NATION >", len > 0, C_GREEN);
+}
+
+static void render_country(void)
+{
+    char buf[24];
+    background();
+    gfx_text_c(240, 12, "PICK YOUR NATION", 3, C_YELLOW);
+    /* carousel: the chosen flag big and waving, neighbours small at the sides */
+    const int base = (int)floorf(A.car_pos);
+    for (int k = -2; k <= 3; k++) {
+        const int idx = ((base + k) % g_country_count + g_country_count) % g_country_count;
+        const float off = (base + k) - A.car_pos;
+        const float a = fabsf(off);
+        if (a > 2.2f) {
+            continue;
+        }
+        const float s = a < 1.0f ? 1.0f - 0.55f * a : 0.45f - 0.1f * (a - 1.0f);
+        const float w = 240.0f * s, h = 160.0f * s;
+        const float cx = 240.0f + off * 190.0f;
+        flag_draw(idx, cx - w / 2, 160.0f - h / 2, w, h, a < 0.5f ? 6.0f : 0.0f, A.t * 6.0f);
+        if (a > 0.5f) {
+            gfx_fill_rect_alpha((int)(cx - w / 2), (int)(160.0f - h / 2), (int)w, (int)h, C_BG, 110);
+        }
+    }
+    const country_t *c = &g_countries[A.edit_country];
+    gfx_text_c(240, 256, c->name, 4, C_WHITE);
+    snprintf(buf, sizeof(buf), "%s  %d/%d", c->ioc, A.edit_country + 1, g_country_count);
+    gfx_text_c(240, 296, buf, 2, C_CYAN);
+    gfx_text_c(24, 150, "<", 4, C_WHITE);
+    gfx_text_c(456, 150, ">", 4, C_WHITE);
+    const bool playing = A.car_rest > 0.6f && audio_tune_playing();
+    gfx_text_c(240, 328, playing ? "~ NATIONAL ANTHEM ~" : "TILT OR TAP TO SPIN", 2, playing ? C_GOLD : C_GREY);
+    gfx_text_c(240, 354, A.edit_name, 2, C_WHITE);
+    button((rect_t){40, 404, 190, 52}, "< NAME", false, C_GREY);
+    button((rect_t){250, 404, 190, 52}, "SIGN UP!", true, C_GREEN);
+}
+
+static void render_card(void)
+{
+    const player_t *p = player_active();
+    gfx_fill_rect(0, 0, LCD_W, LCD_H, C_BG);
+    if (!p) {
+        return;
+    }
+    const country_t *c = &g_countries[p->country < g_country_count ? p->country : 0];
+    /* the card flies in from below and settles */
+    const float k = fminf(1.0f, A.t / 0.6f);
+    const float e = 1.0f - (1.0f - k) * (1.0f - k) * (1.0f - k);
+    const int cy = (int)(480.0f - 452.0f * e);
+    gfx_fill_rect(40, cy, 400, 372, C_GOLD);
+    gfx_fill_rect(46, cy + 6, 388, 360, C_PANEL);
+    gfx_fill_rect(46, cy + 6, 388, 30, c->main);
+    gfx_text_c(240, cy + 13, "OFFICIAL ATHLETE", 2, c->main == C_WHITE ? C_BLACK : C_WHITE);
+    flag_draw(p->country, 70, cy + 52, 210, 140, 6.0f, A.t * 6.0f);
+    /* the athlete, in national colours */
+    stick_pose_t sp;
+    stick_pose_victory(&sp, A.t);
+    stick_shadow(360, cy + 194, 0.9f);
+    stick_draw(360, cy + 194, 0.9f, &sp, c->main, C_WHITE);
+    gfx_text_c(240, cy + 212, p->name, 6, C_WHITE);
+    gfx_fill_rect(80, cy + 266, 320, 3, c->second);
+    gfx_text_c(240, cy + 280, c->name, 3, C_YELLOW);
+    gfx_text_c(240, cy + 314, c->ioc, 2, C_CYAN);
+    for (int i = 0; i < 40; i++) {
+        const float w = 3.0f + 3.0f * fabsf(sinf(A.conf[i].rot));
+        gfx_fill_rect((int)(A.conf[i].x - w / 2), (int)A.conf[i].y, (int)w, 7, A.conf[i].c);
+    }
+    if (A.t > 1.2f) {
+        button((rect_t){140, 410, 200, 52}, "LETS GO!", true, C_GREEN);
+    }
 }
 
 static void render(void)
@@ -519,6 +921,10 @@ static void render(void)
     case SC_SUMMARY:  render_summary(); break;
     case SC_RECORDS:  render_records(); break;
     case SC_SETTINGS: render_settings(); break;
+    case SC_PLAYERS:  render_players(); break;
+    case SC_NAME:     render_name(); break;
+    case SC_COUNTRY:  render_country(); break;
+    case SC_CARD:     render_card(); break;
     }
     if (A.touching && A.sc != SC_PLAY) {
         gfx_ring_alpha((float)A.in.tx, (float)A.in.ty, 20.0f, 3.0f, C_WHITE, 200);
@@ -550,7 +956,11 @@ void app_run(void)
     scores_init();
     memset(&A, 0, sizeof(A));
     A.jog_x = -40;
+    players_init();
     go(SC_MENU);
+    if (!player_active()) {
+        open_editor(0);   /* first boot: sign up an athlete */
+    }
 
     int64_t last = esp_timer_get_time();
     int64_t fps_t = last;

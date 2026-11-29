@@ -255,6 +255,20 @@ static float result(void)
     return W.fin;
 }
 
+static int place(void)
+{
+    if (W.fin < 0.0f) {
+        return NRIVAL + 1;
+    }
+    int p = 1;
+    for (int i = 0; i < NRIVAL; i++) {
+        if (W.rv[i].fin >= 0.0f && W.rv[i].fin < W.fin) {
+            p++;
+        }
+    }
+    return p;
+}
+
 const event_def_t ev_swim = {
     .name = "SWIM 200 M",
     .how = {"TILT TO SWIM THE BALL", "AROUND THE POOL", "WALLS SLOW YOU DOWN", "8 LAPS - EITHER WAY"},
@@ -266,4 +280,5 @@ const event_def_t ev_swim = {
     .update = update,
     .render = render,
     .result = result,
+    .place = place,
 };

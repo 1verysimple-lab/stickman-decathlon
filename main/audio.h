@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 #include "esp_err.h"
 #include "driver/i2c_master.h"
 
@@ -44,6 +45,14 @@ void audio_play_pitch(sound_t snd, float gain, float pitch);
 
 /** Synthesize a smooth chime / sweep tone (Hz) for combos, boosts, gates, or bonks. */
 void audio_tone(float freq_start, float freq_end, int ms, float gain);
+
+/** Chiptune player for anthems: two voices of (midi note, 10 ms ticks) byte
+ *  pairs, note 0 = rest. Melody is a pulse wave, bass a triangle. Starting a
+ *  tune replaces the one playing. */
+void audio_tune_play(const uint8_t *mel, int nmel, const uint8_t *bas, int nbas, float gain);
+/** Fade the tune out over ~0.2 s. */
+void audio_tune_stop(void);
+bool audio_tune_playing(void);
 
 /** Set dynamic rushing-water background ambience level (0..1). */
 void audio_set_water_level(float level);

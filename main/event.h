@@ -30,6 +30,7 @@ typedef struct {
     bool (*update)(float dt, const ev_input_t *in);   /* true once the event is over */
     void (*render)(void);                             /* called per screen strip */
     float (*result)(void);                            /* performance, < 0 = foul / DNF */
+    int (*place)(void);                               /* races: 1 = won; NULL for other events */
 } event_def_t;
 
 /** Registry: NULL entries are events not built yet. */

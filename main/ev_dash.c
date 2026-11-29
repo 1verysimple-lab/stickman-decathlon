@@ -574,9 +574,23 @@ static float result(void)
     return D.dq ? -1.0f : D.me.fin;
 }
 
+static int place(void)
+{
+    if (D.me.fin < 0.0f) {
+        return NRIVAL + 1;
+    }
+    int p = 1;
+    for (int i = 0; i < NRIVAL; i++) {
+        if (D.rv[i].fin >= 0.0f && D.rv[i].fin < D.me.fin) {
+            p++;
+        }
+    }
+    return p;
+}
+
 const event_def_t ev_dash100 = {
     .name = "100 M DASH",
     .how = {"SHAKE THE BOARD", "AS FAST AS YOU CAN", "STAY STILL ON SET", NULL},
     .lower_better = true, .unit = "S", .pts_zero = 22.0f, .pts_ref = 10.6f,
-    .start = start_100, .update = update, .render = render, .result = result,
+    .start = start_100, .update = update, .render = render, .result = result, .place = place,
 };

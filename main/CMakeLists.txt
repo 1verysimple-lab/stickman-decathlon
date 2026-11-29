@@ -1,4 +1,4 @@
-idf_component_register(SRCS "ev_swim.c" "ev_skate.c" "ev_diving.c" "replay.c" "ev_archery.c" "ev_discus.c" "ev_cycle.c" "ev_shotput.c" "ev_javelin.c" "arena.c" "app.c" "ev_dash.c" "scores.c" "events.c" "stickman.c" "motion.c" "main.c" "board.c" "gfx.c" "game.c" "audio.c" "storage.c" "net.c"
+idf_component_register(SRCS "countries.c" "players.c" "ev_swim.c" "ev_skate.c" "ev_diving.c" "replay.c" "ev_archery.c" "ev_discus.c" "ev_cycle.c" "ev_shotput.c" "ev_javelin.c" "arena.c" "app.c" "ev_dash.c" "scores.c" "events.c" "stickman.c" "motion.c" "main.c" "board.c" "gfx.c" "game.c" "audio.c" "storage.c" "net.c"
                        INCLUDE_DIRS "."
                        EMBED_FILES "../splash.wav" "../horn.wav" "../321row.wav"
                        "../game_sounds/bang.wav" "../game_sounds/bell.wav" "../game_sounds/cheer.wav" "../game_sounds/clack.wav" "../game_sounds/fanfare.wav" "../game_sounds/ooh.wav" "../game_sounds/rumble.wav" "../game_sounds/scrape.wav" "../game_sounds/splash_big.wav" "../game_sounds/stroke.wav" "../game_sounds/thock.wav" "../game_sounds/thud.wav" "../game_sounds/whistle.wav" "../game_sounds/whoosh.wav")
@@ -44,3 +44,23 @@ add_custom_command(
     VERBATIM)
 target_sources(${COMPONENT_LIB} PRIVATE "${GEN_C}" "${GEN_H}")
 target_include_directories(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+
+# ---- Anthems: anthems/*.mid -> generated anthems.c/.h (chiptune melody + bass) ----
+# MIDIs: "National anthems of the world" by Maicarons, CC BY 4.0 (see anthems/README.md).
+# Order doesn't matter; countries.c looks them up by code.
+set(ANTHEM_CODES us gb de fr it es se no dk fi is nl be pl pt ie at hu ee ua gr tr jp kr cn in br ar ca mx au)
+set(ANTHEM_DIR "${CMAKE_CURRENT_LIST_DIR}/../anthems")
+set(ANTHEM_TOOL "${CMAKE_CURRENT_LIST_DIR}/../tools/midi2tune.py")
+set(ANTHEM_MIDS "")
+foreach(code ${ANTHEM_CODES})
+    list(APPEND ANTHEM_MIDS "${ANTHEM_DIR}/${code}.mid")
+endforeach()
+set(ANTHEM_C "${CMAKE_CURRENT_BINARY_DIR}/anthems.c")
+set(ANTHEM_H "${CMAKE_CURRENT_BINARY_DIR}/anthems.h")
+add_custom_command(
+    OUTPUT "${ANTHEM_C}" "${ANTHEM_H}"
+    COMMAND "${python}" "${ANTHEM_TOOL}" --dir "${ANTHEM_DIR}" --out-c "${ANTHEM_C}" --out-h "${ANTHEM_H}" ${ANTHEM_CODES}
+    DEPENDS ${ANTHEM_MIDS} "${ANTHEM_TOOL}"
+    COMMENT "Converting anthems/*.mid to chiptune tables"
+    VERBATIM)
+target_sources(${COMPONENT_LIB} PRIVATE "${ANTHEM_C}" "${ANTHEM_H}")

@@ -7,12 +7,13 @@
 #include "event.h"
 
 #define SCORES_TOP 5
-#define SCORE_NAME_LEN 8
+#define SCORE_NAME_LEN 9   /* 8 characters + terminator */
 
 typedef struct {
     float perf;                    /* event performance (s or m); decathlon: total points */
     int32_t pts;
     char name[SCORE_NAME_LEN];
+    uint8_t country;               /* g_countries index, 255 = none */
 } score_entry_t;
 
 typedef struct {
@@ -26,6 +27,6 @@ void scores_init(void);
 const score_table_t *scores_get(int ev);
 
 /** Insert if it makes the top 5. Returns rank 0..4, or -1. Saved immediately. */
-int scores_submit(int ev, float perf, int pts, const char *name);
+int scores_submit(int ev, float perf, int pts, const char *name, uint8_t country);
 
 void scores_clear_all(void);

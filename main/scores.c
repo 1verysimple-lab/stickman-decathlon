@@ -9,6 +9,7 @@ static const char *TAG = "scores";
 static score_table_t s_tab[EV_COUNT + 1];   /* last one = decathlon totals */
 
 static void save(int ev);
+static bool s_convert;   /* old-format tables found: rewrite them */
 
 static void key_for(int ev, char *k)
 {
@@ -26,15 +27,35 @@ void scores_init(void)
     for (int i = 0; i <= EV_COUNT; i++) {
         char k[8];
         key_for(i, k);
+        /* v1 tables had 7-character names and no country: read and convert them */
+        typedef struct { float perf; int32_t pts; char name[8]; } old_entry_t;
+        struct { uint8_t n; old_entry_t e[SCORES_TOP]; } old;
         size_t len = sizeof(score_table_t);
-        if (nvs_get_blob(h, k, &s_tab[i], &len) != ESP_OK || len != sizeof(score_table_t) ||
-                s_tab[i].n > SCORES_TOP) {
-            memset(&s_tab[i], 0, sizeof(score_table_t));
+        if (nvs_get_blob(h, k, &s_tab[i], &len) == ESP_OK && len == sizeof(score_table_t) &&
+                s_tab[i].n <= SCORES_TOP) {
+            continue;
+        }
+        memset(&s_tab[i], 0, sizeof(score_table_t));
+        len = sizeof(old);
+        if (nvs_get_blob(h, k, &old, &len) == ESP_OK && len == sizeof(old) && old.n <= SCORES_TOP) {
+            s_tab[i].n = old.n;
+            for (int j = 0; j < old.n; j++) {
+                s_tab[i].e[j].perf = old.e[j].perf;
+                s_tab[i].e[j].pts = old.e[j].pts;
+                snprintf(s_tab[i].e[j].name, SCORE_NAME_LEN, "%.7s", old.e[j].name);
+                s_tab[i].e[j].country = 255;
+            }
+            s_convert = true;
         }
     }
     uint8_t ver = 1;
     nvs_get_u8(h, "ver", &ver);
     nvs_close(h);
+    if (s_convert) {
+        for (int i = 0; i <= EV_COUNT; i++) {
+            save(i);
+        }
+    }
 
     /* v2: event 9 changed from pole vault (metres) to archery (points).
      * v3: event 6 changed from 110 m hurdles (seconds) to high diving (points).
@@ -79,7 +100,7 @@ const score_table_t *scores_get(int ev)
     return &s_tab[ev];
 }
 
-int scores_submit(int ev, float perf, int pts, const char *name)
+int scores_submit(int ev, float perf, int pts, const char *name, uint8_t country)
 {
     if (ev < 0 || ev > EV_COUNT || perf < 0.0f) {
         return -1;
@@ -107,6 +128,7 @@ int scores_submit(int ev, float perf, int pts, const char *name)
     t->e[rank].perf = perf;
     t->e[rank].pts = pts;
     snprintf(t->e[rank].name, SCORE_NAME_LEN, "%s", name ? name : "YOU");
+    t->e[rank].country = country;
     if (t->n < SCORES_TOP) {
         t->n++;
     }

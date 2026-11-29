@@ -2089,6 +2089,11 @@ static float kayak_result(void)
     return G.me.fin;
 }
 
+static int kayak_place(void)
+{
+    return G.winner == 1 ? 1 : 2;
+}
+
 const event_def_t ev_kayak = {
     .name = "KAYAK 200 M",
     .how = {"TILT LEFT + RIGHT", "IN RHYTHM TO PADDLE", "LEAN IN DEEPER", "AS THE RACE GOES ON"},
@@ -2100,4 +2105,5 @@ const event_def_t ev_kayak = {
     .update = kayak_update,
     .render = render,
     .result = kayak_result,
+    .place = kayak_place,
 };
