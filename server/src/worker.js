@@ -168,7 +168,7 @@ async function sync(req, env) {
   await env.DB.batch(stmts);
 
   // ---- records back: newest rules per event, world top 3, nation + region bests ----
-  const ccs = [...new Set((f.C || "").split(/\s+/).filter((c) => REGION_OF[c]))].slice(0, 4);
+  const ccs = [...new Set((f.C || "").split(/\s+/).filter((c) => REGION_OF[c]))].slice(0, 8);
   const regions = [...new Set(ccs.map((c) => REGION_OF[c]))];
   const latest = await env.DB.prepare("SELECT ev, MAX(rules) AS rules FROM scores GROUP BY ev").all();
   let out = `OK ${accepted}\n`;

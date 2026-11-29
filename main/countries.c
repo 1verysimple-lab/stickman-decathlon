@@ -374,7 +374,7 @@ static bool layer_span(const layer_t *l, float u, float *v0, float *v1)
     return false;
 }
 
-void flag_draw(int c, float x, float y, float w, float h, float wave, float phase)
+static void flag_draw_impl(int c, float x, float y, float w, float h, float wave, float phase, bool flip)
 {
     if (c < 0 || c >= g_country_count) {
         gfx_fill_rect((int)x, (int)y, (int)w, (int)h, K(70, 70, 80));
@@ -393,7 +393,7 @@ void flag_draw(int c, float x, float y, float w, float h, float wave, float phas
         const float u = (j + 0.5f) / ns;
         const float k = 0.25f + 0.75f * u;   /* the pole end moves least */
         const float dy = wave * k * sinf(phase - u * 6.0f);
-        const int px = (int)x + j * sw;
+        const int px = (int)x + (flip ? ns - 1 - j : j) * sw;   /* flip: pole on the right */
         for (int i = 0; i < s_n; i++) {
             float v0, v1;
             if (layer_span(&s_l[i], u, &v0, &v1)) {
@@ -426,4 +426,14 @@ void country_anthem_play(int c, float gain)
     if (a) {
         audio_tune_play(a->mel, a->nmel, a->bas, a->nbas, gain);
     }
+}
+
+void flag_draw(int c, float x, float y, float w, float h, float wave, float phase)
+{
+    flag_draw_impl(c, x, y, w, h, wave, phase, false);
+}
+
+void flag_draw_flip(int c, float x, float y, float w, float h, float wave, float phase)
+{
+    flag_draw_impl(c, x, y, w, h, wave, phase, true);
 }

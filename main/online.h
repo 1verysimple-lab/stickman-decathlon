@@ -35,6 +35,8 @@ void online_init(void);
 online_state_t online_state(void);
 /** Short status line for the UI ("CONNECTING...", "NO WI-FI FOUND", ...). */
 const char *online_msg(void);
+/** Second line after a failure: the exact cause ("WRONG PASSWORD?", "SERVER SAID 403", ...), or "". */
+const char *online_detail(void);
 /** 0..1 progress of the running job. */
 float online_progress(void);
 /** Ask the running job to stop (it winds down within ~0.3 s). */

@@ -1,12 +1,12 @@
 #pragma once
 
-/* Player profiles: up to 4 athletes, each with an 8-character name and a
+/* Player profiles: up to 8 athletes, each with an 8-character name and a
  * country. One is active; records are signed with it. Saved in NVS. */
 
 #include <stdbool.h>
 #include <stdint.h>
 
-#define PLAYER_MAX      4
+#define PLAYER_MAX      8
 #define PLAYER_NAME_LEN 8
 
 typedef struct {

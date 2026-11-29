@@ -1,8 +1,12 @@
 /*
  * Stickman Decathlon — app shell: menus, event flow, scoring, records, settings.
  *
- *   MENU ─┬─ DECATHLON ─> INTRO ─> PLAY ─> RESULT ─> (next event ...) ─> SUMMARY
- *         ├─ EVENTS ────> INTRO ─> PLAY ─> RESULT (retry / menu)
+ *   MENU ─┬─ DECATHLON ─> [LINEUP] ─> INTRO ─> PLAY ─> RESULT ─> (next event ...) ─> SUMMARY
+ *         ├─ EVENTS ────> [LINEUP] ─> INTRO ─> PLAY ─> RESULT (retry / menu)
+ *
+ * Local multiplayer (hot seat): with 2+ athletes signed up, LINEUP picks up
+ * to 4 of them. Every event is played by each of them in turn (INTRO says
+ * whose turn it is), then STANDINGS ranks them and plays the winner's anthem.
  *         ├─ RECORDS
  *         └─ SETTINGS
  *
@@ -55,7 +59,10 @@ typedef enum {
     SC_MENU, SC_EVENTS, SC_INTRO, SC_PLAY, SC_RESULT, SC_SUMMARY, SC_RECORDS, SC_SETTINGS,
     SC_PLAYERS, SC_NAME, SC_COUNTRY, SC_CARD, SC_REPLAY,
     SC_ONLINE, SC_WIFI_LIST, SC_WIFI_PASS,
+    SC_LINEUP, SC_STANDINGS,
 } scene_t;
+
+#define LU_MAX 4   /* athletes in one hot-seat session */
 
 static const char *s_ev_names[EV_COUNT] = {
     "100 M DASH", "CYCLING 750M", "SHOT PUT", "DISCUS", "SWIM 200 M",
@@ -71,11 +78,18 @@ static struct {
     /* result of the last event */
     float perf;
     int pts, rank;
+    /* who's playing: athlete slots in turn order (1 = solo) */
+    int lu[LU_MAX], nlu, turn;
+    bool lu_deca;            /* the lineup leads into a decathlon (else the event list) */
+    float ev_perf[LU_MAX];   /* this event, per lineup athlete */
+    int ev_pts[LU_MAX], ev_place[LU_MAX];
+    int order[LU_MAX];       /* standings: lineup indices, best first */
     /* decathlon run */
     bool deca;
-    int deca_pts[EV_COUNT];
+    int deca_pts[LU_MAX][EV_COUNT];
     bool deca_done[EV_COUNT];
-    int deca_total, deca_rank;
+    int deca_total[LU_MAX], deca_rank[LU_MAX];
+    stick_ribbon_t rib;      /* menu mascot's headband ribbon */
     bool confirm_reset;
     float jog_x, jog_ph;     /* menu mascot */
     int place;               /* race finish (1 = won), 0 = not a race */
@@ -96,16 +110,56 @@ static struct {
     struct { float x, y, vx, vy, rot; uint16_t c; } conf[40];   /* card confetti */
 } A;
 
+/* the athlete whose turn it is (outside a session: the active one) */
+static const player_t *me(void)
+{
+    const player_t *p = A.nlu > 0 ? player_get(A.lu[A.turn]) : player_active();
+    return p && p->name[0] ? p : NULL;
+}
+
 static uint8_t my_country(void)
 {
-    const player_t *p = player_active();
+    const player_t *p = me();
     return p ? p->country : COUNTRY_NONE;
 }
 
 static const char *my_name(void)
 {
-    const player_t *p = player_active();
+    const player_t *p = me();
     return p ? p->name : "YOU";
+}
+
+static const player_t *lu_player(int i)
+{
+    const player_t *p = player_get(A.lu[i]);
+    return p && p->name[0] ? p : NULL;
+}
+
+static uint8_t lu_country(int i)
+{
+    const player_t *p = lu_player(i);
+    return p ? p->country : COUNTRY_NONE;
+}
+
+static int athlete_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < PLAYER_MAX; i++) {
+        n += player_get(i)->name[0] != 0;
+    }
+    return n;
+}
+
+/* jersey + headband for a nation */
+static void colours_of(uint8_t c, uint16_t *body, uint16_t *band)
+{
+    if (c < g_country_count) {
+        *body = g_countries[c].main;
+        *band = g_countries[c].second != g_countries[c].main ? g_countries[c].second : RGB(255, 255, 255);
+    } else {
+        *body = RGB(255, 214, 60);
+        *band = RGB(229, 57, 53);
+    }
 }
 
 static uint16_t my_jersey(void)
@@ -167,12 +221,31 @@ static void background(void)
     gfx_fill_rect(0, 440, LCD_W, 40, C_GRASS);
 }
 
+/* the menu jogger: the athlete in national colours, carrying the flag */
 static void mascot(void)
 {
+    const uint8_t c = my_country();
+    uint16_t body, band;
+    colours_of(c, &body, &band);
     stick_pose_t p;
     stick_pose_run(&p, A.jog_ph, 0.35f);
+    const bool flag = c < g_country_count;
+    if (flag) {
+        p.sh[1] = 1.95f;   /* near arm up and forward, gripping the pole */
+        p.elb[1] = 0.55f;
+    }
     stick_shadow(A.jog_x, 416, 0.8f);
-    stick_draw(A.jog_x, 416, 0.8f, &p, my_jersey(), C_WHITE);
+    stick_style(band, &A.rib);
+    stick_draw(A.jog_x, 416, 0.8f, &p, body, C_WHITE);
+    if (flag) {
+        float hx, hy;
+        stick_hand(A.jog_x, 416, 0.8f, &p, 1, &hx, &hy);
+        const float top = hy - 50.0f;
+        /* the cloth streams back from the pole as he runs */
+        flag_draw_flip(c, hx - 47.0f, top + 1.0f, 46, 31, 3.5f, A.t * 8.0f);
+        gfx_fill_rect((int)hx - 1, (int)top, 3, (int)(hy + 20.0f - top), RGB(225, 225, 235));
+        gfx_fill_circle((int)hx, (int)top - 1, 3, C_GOLD);
+    }
 }
 
 static int first_event(void)
@@ -222,7 +295,90 @@ static rect_t event_tile(int i)
 static void start_event(int ev)
 {
     A.ev = ev;
+    A.turn = 0;
     go(SC_INTRO);
+}
+
+/* the session's lineup is ready: off to the first event (or the list) */
+static void begin_session(void)
+{
+    memset(A.deca_pts, 0, sizeof(A.deca_pts));
+    memset(A.deca_done, 0, sizeof(A.deca_done));
+    A.turn = 0;
+    if (A.lu_deca) {
+        A.deca = true;
+        start_event(first_event());
+    } else {
+        A.deca = false;
+        go(SC_EVENTS);
+    }
+}
+
+/* rank the lineup: by points, then the raw mark; no-marks last */
+static float mark_key(int i)
+{
+    if (A.ev_perf[i] < 0.0f) {
+        return -1e9f;
+    }
+    return g_events[A.ev]->lower_better ? -A.ev_perf[i] : A.ev_perf[i];
+}
+
+static void rank_lineup(bool by_total)
+{
+    for (int i = 0; i < A.nlu; i++) {
+        A.order[i] = i;
+    }
+    for (int i = 1; i < A.nlu; i++) {   /* insertion sort, 4 at most */
+        const int v = A.order[i];
+        int j = i - 1;
+        while (j >= 0) {
+            const int u = A.order[j];
+            const bool better = by_total ? A.deca_total[v] > A.deca_total[u]
+                                : (A.ev_pts[v] > A.ev_pts[u] ||
+                                   (A.ev_pts[v] == A.ev_pts[u] && mark_key(v) > mark_key(u)));
+            if (!better) {
+                break;
+            }
+            A.order[j + 1] = u;
+            j--;
+        }
+        A.order[j + 1] = v;
+    }
+}
+
+static void play_my_anthem(float gain);
+
+/* everyone has had a go at this event */
+static void open_standings(void)
+{
+    rank_lineup(false);
+    A.turn = A.order[0];   /* "me" = the winner, for the flag and the anthem */
+    go(SC_STANDINGS);
+    audio_play(SND_CHEER, 0.5f);
+    board_vibrate(150);
+    if (my_country() < g_country_count) {
+        play_my_anthem(0.55f);
+    } else {
+        audio_play(SND_FANFARE, 0.6f);
+    }
+}
+
+static void deca_finish(void)
+{
+    for (int i = 0; i < A.nlu; i++) {
+        A.turn = i;
+        A.deca_total[i] = 0;
+        for (int e = 0; e < EV_COUNT; e++) {
+            A.deca_total[i] += A.deca_pts[i][e];
+        }
+        A.deca_rank[i] = scores_submit(EV_COUNT, (float)A.deca_total[i], A.deca_total[i], my_name(), my_country());
+    }
+    rank_lineup(true);
+    A.turn = A.order[0];
+    go(SC_SUMMARY);
+    audio_play(SND_HORN, 0.5f);
+    audio_play(SND_CHEER, 0.6f);
+    play_my_anthem(0.55f);
 }
 
 static void finish_event(void)
@@ -232,11 +388,15 @@ static void finish_event(void)
     A.pts = event_points(ev, A.perf);
     A.rank = A.perf >= 0.0f ? scores_submit(A.ev, A.perf, A.pts, my_name(), my_country()) : -1;
     A.place = (ev->place && A.perf >= 0.0f) ? ev->place() : 0;
+    A.ev_perf[A.turn] = A.perf;
+    A.ev_pts[A.turn] = A.pts;
+    A.ev_place[A.turn] = A.place;
     if (A.deca) {
-        A.deca_pts[A.ev] = A.pts;
+        A.deca_pts[A.turn][A.ev] = A.pts;
         A.deca_done[A.ev] = true;
     }
-    ESP_LOGI(TAG, "%s: perf %.2f -> %d pts (rank %d, place %d)", ev->name, A.perf, A.pts, A.rank, A.place);
+    ESP_LOGI(TAG, "%s: %s perf %.2f -> %d pts (rank %d, place %d)", ev->name, my_name(), A.perf, A.pts, A.rank,
+             A.place);
     go(SC_RESULT);
     /* a win or a record: your anthem (or the fanfare if you have no nation yet) */
     const bool glory = A.rank == 0 || A.place == 1;
@@ -269,9 +429,46 @@ static rect_t key_rect(int i)
     return (rect_t){23 + (i % KEY_COLS) * 62, 112 + (i / KEY_COLS) * 46, 58, 42};
 }
 
+/* 8 athletes: 2 columns x 4 rows */
 static rect_t athlete_card(int i)
 {
-    return (rect_t){24, 60 + i * 84, 432, 76};
+    return (rect_t){16 + (i % 2) * 228, 58 + (i / 2) * 82, 220, 76};
+}
+
+static rect_t card_edit(rect_t r)
+{
+    return (rect_t){r.x + 72, r.y + 48, 72, 24};
+}
+
+static rect_t card_del(rect_t r)
+{
+    return (rect_t){r.x + r.w - 44, r.y + 48, 36, 24};
+}
+
+static int lineup_pos(int slot)
+{
+    for (int i = 0; i < A.nlu; i++) {
+        if (A.lu[i] == slot) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void begin_session(void);
+
+/* DECATHLON / EVENTS pressed: pick who's playing when there's a choice */
+static void open_lineup(bool deca)
+{
+    A.lu_deca = deca;
+    A.turn = 0;
+    A.nlu = 1;
+    A.lu[0] = player_active_index();
+    if (athlete_count() < 2) {
+        begin_session();
+        return;
+    }
+    go(SC_LINEUP);
 }
 
 static void open_editor(int slot)
@@ -372,8 +569,19 @@ static void update(float dt)
         A.jog_x = -40;
     }
 
+    if (A.sc == SC_MENU || A.sc == SC_INTRO) {
+        /* the jogger's ribbon (he wraps around: start it fresh) */
+        stick_pose_t jp;
+        stick_pose_run(&jp, A.jog_ph, 0.35f);
+        if (A.jog_x < -30.0f) {
+            A.rib.init = false;
+        }
+        stick_ribbon_follow(&A.rib, A.jog_x, 416, 0.8f, &jp, -110.0f, 0.0f, dt);
+    }
+
     switch (A.sc) {
     case SC_MENU:
+        A.nlu = 0;   /* no session: "me" is the active athlete */
         if (hit(R_CHIP)) {
             click();
             if (player_active()) {
@@ -383,14 +591,10 @@ static void update(float dt)
             }
         } else if (hit(R_DECA)) {
             click();
-            memset(A.deca_pts, 0, sizeof(A.deca_pts));
-            memset(A.deca_done, 0, sizeof(A.deca_done));
-            A.deca = true;
-            start_event(first_event());
+            open_lineup(true);
         } else if (hit(R_EVENTS)) {
             click();
-            A.deca = false;
-            go(SC_EVENTS);
+            open_lineup(false);
         } else if (hit(R_RECORDS)) {
             click();
             go(SC_RECORDS);
@@ -442,11 +646,10 @@ static void update(float dt)
                 }
             }
             /* the athlete wears the nation's colours: jersey + headband */
-            if (my_country() < g_country_count) {
-                const country_t *c = &g_countries[my_country()];
-                stick_player_set(c->main, c->second != c->main ? c->second : C_WHITE);
-            } else {
-                stick_player_set(C_YELLOW, C_RED);
+            {
+                uint16_t body, band;
+                colours_of(my_country(), &body, &band);
+                stick_player_set(body, band);
             }
             rewind_begin(g_events[A.ev]);
             g_events[A.ev]->start();
@@ -485,22 +688,30 @@ static void update(float dt)
             go(SC_REPLAY);
             break;
         }
-        if (A.deca) {
+        if (A.nlu > 1) {
+            /* hot seat: next athlete, or the standings after the last one */
+            if (hit(R_RIGHT) || A.in.btn_ai) {
+                click();
+                if (A.turn + 1 < A.nlu) {
+                    A.turn++;
+                    go(SC_INTRO);
+                    audio_play_pitch(SND_BELL, 0.4f, 1.0f);
+                } else {
+                    open_standings();
+                }
+            } else if (hit(R_LEFT)) {
+                click();
+                A.deca = false;
+                go(SC_MENU);
+            }
+        } else if (A.deca) {
             if (hit(R_RIGHT) || A.in.btn_ai) {
                 click();
                 const int nx = next_event(A.ev);
                 if (nx >= 0) {
                     start_event(nx);
                 } else {
-                    A.deca_total = 0;
-                    for (int i = 0; i < EV_COUNT; i++) {
-                        A.deca_total += A.deca_pts[i];
-                    }
-                    A.deca_rank = scores_submit(EV_COUNT, (float)A.deca_total, A.deca_total, my_name(), my_country());
-                    go(SC_SUMMARY);
-                    audio_play(SND_HORN, 0.5f);
-                    audio_play(SND_CHEER, 0.6f);
-                    play_my_anthem(0.55f);
+                    deca_finish();
                 }
             } else if (hit(R_LEFT)) {
                 click();
@@ -515,6 +726,62 @@ static void update(float dt)
                 click();
                 go(SC_EVENTS);
             }
+        }
+        break;
+
+    case SC_STANDINGS:
+        if (A.t < 0.6f) {
+            break;
+        }
+        if (A.deca) {
+            if (hit((rect_t){250, 404, 190, 52}) || A.in.btn_ai) {
+                click();
+                const int nx = next_event(A.ev);
+                if (nx >= 0) {
+                    start_event(nx);
+                } else {
+                    deca_finish();
+                }
+            } else if (hit((rect_t){40, 404, 190, 52})) {
+                click();
+                A.deca = false;
+                go(SC_MENU);
+            }
+        } else if (hit((rect_t){40, 404, 190, 52})) {
+            click();
+            start_event(A.ev);   /* everyone again */
+        } else if (hit((rect_t){250, 404, 190, 52}) || A.in.btn_boot) {
+            click();
+            go(SC_EVENTS);
+        }
+        break;
+
+    case SC_LINEUP:
+        for (int i = 0; i < PLAYER_MAX; i++) {
+            if (!hit(athlete_card(i)) || !player_get(i)->name[0]) {
+                continue;
+            }
+            const int pos = lineup_pos(i);
+            if (pos >= 0) {             /* out (the others move up) */
+                for (int k = pos; k < A.nlu - 1; k++) {
+                    A.lu[k] = A.lu[k + 1];
+                }
+                A.nlu--;
+                audio_tone(600.0f, 380.0f, 60, 0.35f);
+            } else if (A.nlu < LU_MAX) { /* in, next in turn order */
+                A.lu[A.nlu++] = i;
+                audio_play_pitch(SND_BELL, 0.4f, 1.0f + 0.12f * A.nlu);
+            } else {
+                audio_tone(220.0f, 200.0f, 120, 0.4f);   /* full */
+            }
+            board_vibrate(15);
+        }
+        if (hit((rect_t){250, 404, 190, 52}) && A.nlu > 0) {
+            click();
+            begin_session();
+        } else if (hit((rect_t){40, 404, 190, 52}) || A.in.btn_boot) {
+            click();
+            go(SC_MENU);
         }
         break;
 
@@ -546,8 +813,8 @@ static void update(float dt)
         for (int i = 0; i < PLAYER_MAX; i++) {
             const rect_t r = athlete_card(i);
             const player_t *p = player_get(i);
-            const rect_t del = {r.x + r.w - 64, r.y + 12, 52, 52};
-            const rect_t edit = {r.x + r.w - 128, r.y + 12, 58, 52};
+            const rect_t del = card_del(r);
+            const rect_t edit = card_edit(r);
             if (!p->name[0]) {
                 if (hit(r)) {
                     click();
@@ -790,12 +1057,12 @@ static void render_menu(void)
     gfx_text_c(240, 36, "STICKMAN", 6, C_YELLOW);
     gfx_text_c(240, 94, "DECATHLON", 5, C_WHITE);
     /* athlete chip: flag + name, tap to change */
-    const player_t *me = player_active();
+    const player_t *act = player_active();
     gfx_fill_rect(R_CHIP.x, R_CHIP.y, R_CHIP.w, R_CHIP.h, C_DARK);
-    gfx_fill_rect(R_CHIP.x, R_CHIP.y + R_CHIP.h - 2, R_CHIP.w, 2, me ? my_jersey() : C_CYAN);
-    if (me) {
-        flag_draw(me->country, R_CHIP.x + 8, R_CHIP.y + 6, 42, 28, 1.5f, A.t * 5.0f);
-        gfx_text(R_CHIP.x + 60, R_CHIP.y + 8, me->name, 3, C_WHITE);
+    gfx_fill_rect(R_CHIP.x, R_CHIP.y + R_CHIP.h - 2, R_CHIP.w, 2, act ? my_jersey() : C_CYAN);
+    if (act) {
+        flag_draw(act->country, R_CHIP.x + 8, R_CHIP.y + 6, 42, 28, 1.5f, A.t * 5.0f);
+        gfx_text(R_CHIP.x + 60, R_CHIP.y + 8, act->name, 3, C_WHITE);
         gfx_text(R_CHIP.x + R_CHIP.w - 8 - gfx_text_width("SWITCH", 1), R_CHIP.y + 16, "SWITCH", 1, C_CYAN);
     } else if (((int)(A.t * 2.0f) & 1) == 0) {
         gfx_text_c(240, R_CHIP.y + 13, "TAP TO SIGN UP", 2, C_YELLOW);
@@ -838,8 +1105,16 @@ static void render_intro(void)
     mascot();
     gfx_fill_rect(24, 24, 432, 280, C_PANEL);
     gfx_fill_rect(24, 24, 432, 4, C_YELLOW);
-    snprintf(buf, sizeof(buf), A.deca ? "DECATHLON - EVENT %d OF 10" : "EVENT %d", A.ev + 1);
-    gfx_text_c(240, 42, buf, 2, C_CYAN);
+    if (A.nlu > 1) {
+        /* hot seat: whose turn, with their flag either side */
+        snprintf(buf, sizeof(buf), A.deca ? "EVENT %d OF 10 - %s" : "EVENT %d - %s", A.ev + 1, my_name());
+        gfx_text_c(240, 42, buf, 2, C_GOLD);
+        flag_draw(my_country(), 34, 36, 36, 24, 1.5f, A.t * 6.0f);
+        flag_draw(my_country(), 410, 36, 36, 24, 1.5f, A.t * 6.0f + 1.0f);
+    } else {
+        snprintf(buf, sizeof(buf), A.deca ? "DECATHLON - EVENT %d OF 10" : "EVENT %d", A.ev + 1);
+        gfx_text_c(240, 42, buf, 2, C_CYAN);
+    }
     gfx_text_c(240, 72, ev->name, 4, C_WHITE);
     for (int i = 0; i < 4 && ev->how[i]; i++) {
         gfx_text_c(240, 132 + i * 26, ev->how[i], 2, C_WHITE);
@@ -874,9 +1149,16 @@ static void render_intro(void)
     if (A.deca) {
         int tot = 0;
         for (int i = 0; i < EV_COUNT; i++) {
-            tot += A.deca_pts[i];
+            tot += A.deca_pts[A.turn][i];
         }
-        snprintf(line, sizeof(line), "TOTAL SO FAR %d PTS", tot);
+        if (A.nlu > 1) {
+            snprintf(line, sizeof(line), "%s - %d PTS SO FAR", my_name(), tot);
+        } else {
+            snprintf(line, sizeof(line), "TOTAL SO FAR %d PTS", tot);
+        }
+        gfx_text_c(240, 286, line, 2, C_YELLOW);
+    } else if (A.nlu > 1) {
+        snprintf(line, sizeof(line), "PLAYER %d OF %d - PASS THE BOARD!", A.turn + 1, A.nlu);
         gfx_text_c(240, 286, line, 2, C_YELLOW);
     }
     button(R_LEFT, A.deca ? "QUIT" : "BACK", false, C_GREY);
@@ -906,6 +1188,9 @@ static void render_result(void)
     if (my_country() < g_country_count) {
         flag_draw(my_country(), 360, 64, 78, 52, A.anthem ? 4.0f : 0.0f, A.t * 6.0f);
     }
+    if (A.nlu > 1) {
+        gfx_text_c(399, 122, my_name(), 2, C_WHITE);
+    }
     if (A.rank == 0 && ((int)(A.t * 3) & 1) == 0) {
         gfx_text_c(240, 144, "NEW RECORD!", 3, C_GOLD);
     } else if (A.rank > 0) {
@@ -921,7 +1206,16 @@ static void render_result(void)
             flag_draw(t->e[i].country, 46, 180 + i * 24, 24, 16, 0.0f, 0.0f);
         }
     }
-    if (A.deca) {
+    if (A.nlu > 1) {
+        button(R_LEFT, "QUIT", false, C_GREY);
+        if (A.turn + 1 < A.nlu) {
+            const player_t *nx = lu_player(A.turn + 1);
+            snprintf(buf, sizeof(buf), "%s >", nx ? nx->name : "NEXT");
+            button(R_RIGHT, buf, true, C_GREEN);
+        } else {
+            button(R_RIGHT, "STANDINGS", true, C_GREEN);
+        }
+    } else if (A.deca) {
         button(R_LEFT, "QUIT", false, C_GREY);
         button(R_RIGHT, next_event(A.ev) >= 0 ? "NEXT EVENT" : "FINISH", true, C_GREEN);
     } else {
@@ -948,24 +1242,142 @@ static void render_replay(void)
     }
 }
 
+static uint16_t medal_colour(int place)
+{
+    return place == 1 ? C_GOLD : place == 2 ? RGB(200, 205, 215) : place == 3 ? RGB(205, 127, 50) : C_GREY;
+}
+
+static void medal(int x, int y, int r, int place)
+{
+    char b[4];
+    snprintf(b, sizeof(b), "%d", place);
+    gfx_fill_circle(x, y, r + 2, C_BLACK);
+    gfx_fill_circle(x, y, r, medal_colour(place));
+    gfx_text_c(x, y - 7, b, 2, C_BLACK);
+}
+
+/* an athlete standing on the podium, in national colours */
+static void podium_athlete(int lu_i, int x, int y_feet, bool winner)
+{
+    uint16_t body, band;
+    colours_of(lu_country(lu_i), &body, &band);
+    stick_pose_t p;
+    if (winner) {
+        stick_pose_victory(&p, A.t);
+    } else {
+        stick_pose_stand(&p);
+        p.sh[0] = p.sh[1] = 0.25f + 0.08f * sinf(A.t * 2.0f + lu_i);   /* a little applause sway */
+    }
+    stick_shadow(x, y_feet, 0.7f);
+    stick_style(band, NULL);
+    stick_draw(x, y_feet, 0.7f, &p, body, C_WHITE);
+}
+
+static void render_standings(void)
+{
+    char buf[48], perf[24];
+    const event_def_t *ev = g_events[A.ev];
+    background();
+    gfx_fill_rect(24, 12, 432, 380, C_PANEL);
+    gfx_fill_rect(24, 12, 432, 4, C_GOLD);
+    gfx_text_c(240, 24, ev->name, 3, C_WHITE);
+    /* the winner, flag flying */
+    const int w = A.order[0];
+    const player_t *wp = lu_player(w);
+    flag_draw(lu_country(w), 44, 62, 120, 80, A.anthem ? 5.0f : 2.0f, A.t * 6.0f);
+    gfx_text(184, 70, "WINNER", 2, C_GOLD);
+    gfx_text(184, 94, wp ? wp->name : "?", 4, C_WHITE);
+    snprintf(buf, sizeof(buf), "+%d PTS", A.ev_pts[w]);
+    gfx_text(184, 128, buf, 2, C_GREEN);
+    for (int k = 0; k < A.nlu; k++) {
+        const int i = A.order[k];
+        const player_t *p = lu_player(i);
+        const int y = 166 + k * 54;
+        gfx_fill_rect(36, y, 408, 48, k == 0 ? RGB(40, 60, 110) : C_DARK);
+        medal(62, y + 24, 16, k + 1);
+        flag_draw(lu_country(i), 88, y + 10, 42, 28, 0.0f, 0.0f);
+        gfx_text(140, y + 8, p ? p->name : "?", 2, C_WHITE);
+        event_format(ev, A.ev_perf[i], perf, sizeof(perf));
+        gfx_text(140, y + 28, perf, 1, A.ev_perf[i] < 0.0f ? C_RED : C_CYAN);
+        snprintf(buf, sizeof(buf), "%d", A.ev_pts[i]);
+        gfx_text(432 - gfx_text_width(buf, 3), y + 6, buf, 3, C_YELLOW);
+        if (A.deca) {
+            int tot = 0;
+            for (int e = 0; e < EV_COUNT; e++) {
+                tot += A.deca_pts[i][e];
+            }
+            snprintf(buf, sizeof(buf), "TOTAL %d", tot);
+            gfx_text(432 - gfx_text_width(buf, 1), y + 34, buf, 1, C_GREY);
+        }
+    }
+    if (A.deca) {
+        button((rect_t){40, 404, 190, 52}, "QUIT", false, C_GREY);
+        button((rect_t){250, 404, 190, 52}, next_event(A.ev) >= 0 ? "NEXT EVENT" : "FINISH", true, C_GREEN);
+    } else {
+        button((rect_t){40, 404, 190, 52}, "AGAIN", false, C_CYAN);
+        button((rect_t){250, 404, 190, 52}, "EVENTS", true, C_GREEN);
+    }
+}
+
+/* decathlon over with 2+ athletes: podium + final table */
+static void render_podium(void)
+{
+    char buf[48];
+    background();
+    gfx_fill_rect(24, 12, 432, 380, C_PANEL);
+    gfx_fill_rect(24, 12, 432, 4, C_GOLD);
+    gfx_text_c(240, 24, "DECATHLON CHAMPION", 3, C_GOLD);
+    /* blocks: 1st centre, 2nd left, 3rd right */
+    static const int bx[3] = {190, 70, 310}, bh[3] = {96, 66, 44};
+    const int base = 282;
+    for (int k = 0; k < 3 && k < A.nlu; k++) {
+        const int i = A.order[k];
+        const int x = bx[k], top = base - bh[k];
+        gfx_fill_rect(x, top, 100, bh[k], k == 0 ? RGB(70, 90, 150) : RGB(50, 66, 112));
+        gfx_fill_rect(x, top, 100, 3, medal_colour(k + 1));
+        flag_draw(lu_country(i), x + 26, top + 8, 48, 32, k == 0 && A.anthem ? 3.0f : 0.0f, A.t * 6.0f);
+        snprintf(buf, sizeof(buf), "%d", k + 1);
+        if (bh[k] > 50) {
+            gfx_text_c(x + 50, top + 46, buf, 2, medal_colour(k + 1));
+        }
+        podium_athlete(i, x + 50, top, k == 0);
+    }
+    for (int k = 0; k < A.nlu; k++) {
+        const int i = A.order[k];
+        const player_t *p = lu_player(i);
+        const int y = 292 + k * 24;
+        flag_draw(lu_country(i), 48, y, 24, 16, 0.0f, 0.0f);
+        snprintf(buf, sizeof(buf), "%d. %-8s %5d PTS", k + 1, p ? p->name : "?", A.deca_total[i]);
+        gfx_text(82, y, buf, 2, k == 0 ? C_GOLD : C_WHITE);
+        if (A.deca_rank[i] == 0) {
+            gfx_text(372, y + 4, "BEST!", 1, C_GOLD);
+        }
+    }
+    button((rect_t){170, 404, 140, 48}, "MENU", true, C_GREEN);
+}
+
 static void render_summary(void)
 {
     char buf[48];
+    if (A.nlu > 1) {
+        render_podium();
+        return;
+    }
     background();
     gfx_fill_rect(24, 12, 432, 380, C_PANEL);
     gfx_fill_rect(24, 12, 432, 4, C_GOLD);
     gfx_text_c(240, 24, "DECATHLON DONE", 3, C_GOLD);
     for (int i = 0; i < EV_COUNT; i++) {
         if (A.deca_done[i]) {
-            snprintf(buf, sizeof(buf), "%-14s %5d", s_ev_names[i], A.deca_pts[i]);
+            snprintf(buf, sizeof(buf), "%-14s %5d", s_ev_names[i], A.deca_pts[0][i]);
         } else {
             snprintf(buf, sizeof(buf), "%-14s    --", s_ev_names[i]);
         }
         gfx_text(52, 60 + i * 24, buf, 2, A.deca_done[i] ? C_WHITE : C_GREY);
     }
-    snprintf(buf, sizeof(buf), "TOTAL %d", A.deca_total);
+    snprintf(buf, sizeof(buf), "TOTAL %d", A.deca_total[0]);
     gfx_text_c(240, 312, buf, 4, C_YELLOW);
-    if (A.deca_rank == 0) {
+    if (A.deca_rank[0] == 0) {
         gfx_text_c(240, 352, "NEW BEST DECATHLON!", 2, C_GOLD);
     } else {
         gfx_text_c(240, 352, "WHAT A WORKOUT!", 2, C_CYAN);
@@ -1052,6 +1464,9 @@ static void render_online(void)
     if (online_state() != ON_IDLE) {
         const uint16_t c = online_state() == ON_OK ? C_GREEN : online_state() == ON_FAIL ? C_ORANGE : C_WHITE;
         gfx_text_c(240, 274, online_msg(), 2, c);
+        if (online_detail()[0] && !busy) {
+            gfx_text_c(240, 298, online_detail(), 1, C_ORANGE);
+        }
         if (busy) {
             gfx_fill_rect(90, 304, 300, 10, C_DARK);
             gfx_fill_rect(90, 304, (int)(300 * online_progress()), 10, C_CYAN);
@@ -1132,31 +1547,63 @@ static void render_wifi_pass(void)
 
 /* ---------- athlete screens ---------- */
 
+/* one athlete card (shared by ATHLETES and the LINEUP) */
+static void draw_card(int i, bool hilite, bool tools)
+{
+    const rect_t r = athlete_card(i);
+    const player_t *p = player_get(i);
+    gfx_fill_rect(r.x, r.y, r.w, r.h, hilite ? RGB(30, 50, 96) : C_DARK);
+    if (!p->name[0]) {
+        gfx_fill_rect(r.x, r.y, 4, r.h, C_GREY);
+        gfx_text_c(r.x + r.w / 2, r.y + 30, tools ? "+ NEW ATHLETE" : "EMPTY", 2, tools ? C_CYAN : C_GREY);
+        return;
+    }
+    const uint16_t jc = p->country < g_country_count ? g_countries[p->country].main : C_GREY;
+    gfx_fill_rect(r.x, r.y, 5, r.h, jc);
+    flag_draw(p->country, r.x + 12, r.y + 10, 52, 35, hilite ? 2.5f : 0.0f, A.t * 6.0f + i);
+    gfx_text(r.x + 72, r.y + 8, p->name, 2, C_WHITE);
+    gfx_text(r.x + 72, r.y + 28, p->country < g_country_count ? g_countries[p->country].name : "NO NATION", 1,
+             hilite ? C_GOLD : C_GREY);
+    if (tools) {
+        button(card_edit(r), "EDIT", false, C_CYAN);
+        button(card_del(r), A.confirm_del == i ? "OK" : "X", A.confirm_del == i, C_RED);
+    }
+}
+
 static void render_players(void)
 {
     background();
-    gfx_text_c(240, 16, "ATHLETES", 4, C_YELLOW);
+    gfx_text_c(240, 14, "ATHLETES", 4, C_YELLOW);
     for (int i = 0; i < PLAYER_MAX; i++) {
-        const rect_t r = athlete_card(i);
-        const player_t *p = player_get(i);
-        const bool act = i == player_active_index();
-        gfx_fill_rect(r.x, r.y, r.w, r.h, act ? RGB(30, 50, 96) : C_DARK);
-        if (!p->name[0]) {
-            gfx_fill_rect(r.x, r.y, 4, r.h, C_GREY);
-            gfx_text_c(240, r.y + 30, "+ NEW ATHLETE", 2, C_CYAN);
-            continue;
-        }
-        const uint16_t jc = p->country < g_country_count ? g_countries[p->country].main : C_GREY;
-        gfx_fill_rect(r.x, r.y, 6, r.h, jc);
-        flag_draw(p->country, r.x + 16, r.y + 14, 72, 48, act ? 3.0f : 0.0f, A.t * 6.0f + i);
-        gfx_text(r.x + 102, r.y + 12, p->name, 3, C_WHITE);
-        gfx_text(r.x + 102, r.y + 44, p->country < g_country_count ? g_countries[p->country].name : "NO NATION", 2,
-                 act ? C_GOLD : C_GREY);
-        button((rect_t){r.x + r.w - 128, r.y + 12, 58, 52}, "EDIT", false, C_CYAN);
-        button((rect_t){r.x + r.w - 64, r.y + 12, 52, 52}, A.confirm_del == i ? "OK?" : "X", A.confirm_del == i, C_RED);
+        draw_card(i, i == player_active_index(), true);
     }
-    gfx_text_c(240, 388, "TAP AN ATHLETE TO PLAY AS THEM", 1, C_CYAN);
+    gfx_text_c(240, 390, "TAP AN ATHLETE TO PLAY AS THEM", 1, C_CYAN);
     button((rect_t){170, 404, 140, 48}, "BACK", false, C_GREY);
+}
+
+static void render_lineup(void)
+{
+    char buf[24];
+    background();
+    gfx_text_c(240, 10, "WHO'S PLAYING?", 3, C_YELLOW);
+    gfx_text_c(240, 40, "TAP UP TO 4 ATHLETES - THEY TAKE TURNS", 1, C_CYAN);
+    for (int i = 0; i < PLAYER_MAX; i++) {
+        const int pos = lineup_pos(i);
+        draw_card(i, pos >= 0, false);
+        if (pos >= 0) {
+            const rect_t r = athlete_card(i);
+            gfx_fill_rect(r.x, r.y, r.w, 3, C_GOLD);
+            gfx_fill_rect(r.x, r.y + r.h - 3, r.w, 3, C_GOLD);
+            gfx_fill_rect(r.x + r.w - 3, r.y, 3, r.h, C_GOLD);
+            snprintf(buf, sizeof(buf), "P%d", pos + 1);
+            gfx_fill_circle(r.x + r.w - 26, r.y + 52, 16, C_GOLD);
+            gfx_text_c(r.x + r.w - 26, r.y + 45, buf, 2, C_BLACK);
+        }
+    }
+    gfx_text_c(240, 388, "MORE ATHLETES: TAP YOUR NAME IN THE MENU", 1, C_GREY);
+    button((rect_t){40, 404, 190, 52}, "BACK", false, C_GREY);
+    snprintf(buf, sizeof(buf), A.nlu > 1 ? "START %dP" : "START", A.nlu);
+    button((rect_t){250, 404, 190, 52}, buf, A.nlu > 0, C_GREEN);
 }
 
 static void render_name(void)
@@ -1279,6 +1726,8 @@ static void render(void)
     case SC_NAME:     render_name(); break;
     case SC_COUNTRY:  render_country(); break;
     case SC_CARD:     render_card(); break;
+    case SC_LINEUP:   render_lineup(); break;
+    case SC_STANDINGS: render_standings(); break;
     }
     if (A.touching && A.sc != SC_PLAY && A.sc != SC_REPLAY) {
         gfx_ring_alpha((float)A.in.tx, (float)A.in.ty, 20.0f, 3.0f, C_WHITE, 200);

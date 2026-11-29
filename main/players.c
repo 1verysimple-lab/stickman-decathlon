@@ -29,13 +29,27 @@ void players_init(void)
     memset(&s_pl, 0, sizeof(s_pl));
     s_pl.active = -1;
     nvs_handle_t h;
+    bool migrate = false;
     if (nvs_open("deca", NVS_READONLY, &h) == ESP_OK) {
-        size_t len = sizeof(s_pl);
-        if (nvs_get_blob(h, "players", &s_pl, &len) != ESP_OK || len != sizeof(s_pl)) {
-            memset(&s_pl, 0, sizeof(s_pl));
-            s_pl.active = -1;
+        /* v1 saves held 4 slots + active; newer ones PLAYER_MAX slots + active */
+        uint8_t raw[sizeof(s_pl) + 16];
+        size_t len = sizeof(raw);
+        if (nvs_get_blob(h, "players", raw, &len) == ESP_OK && len >= sizeof(player_t) + 1 &&
+                (len - 1) % sizeof(player_t) == 0) {
+            int n = (int)((len - 1) / sizeof(player_t));
+            n = n > PLAYER_MAX ? PLAYER_MAX : n;
+            memcpy(s_pl.p, raw, n * sizeof(player_t));
+            s_pl.active = (int8_t)raw[len - 1];
+            for (int i = n; i < PLAYER_MAX; i++) {
+                s_pl.p[i].country = COUNTRY_NONE;
+            }
+            migrate = n != PLAYER_MAX;
         }
         nvs_close(h);
+        if (migrate) {
+            ESP_LOGI(TAG, "athletes: old save -> %d slots", PLAYER_MAX);
+            save();
+        }
     }
     for (int i = 0; i < PLAYER_MAX; i++) {
         s_pl.p[i].name[PLAYER_NAME_LEN] = 0;

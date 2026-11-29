@@ -10,6 +10,7 @@
 #include "esp_netif.h"
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
+#include "esp_tls.h"
 #include "esp_heap_caps.h"
 #include "esp_random.h"
 #include "esp_app_desc.h"
@@ -34,7 +35,7 @@ static const char *TAG = "online";
 #define HTTP_TIMEOUT_MS    10000
 #define RESP_MAX           6144
 #define POW_BITS           18
-#define TASK_STACK         12288   /* internal RAM: the task writes NVS */
+#define TASK_STACK         16384   /* internal RAM: the task writes NVS; TLS handshake + PSA need room */
 
 /* ---------- cache layout (lb partition) ---------- */
 
@@ -80,6 +81,8 @@ static struct {
     EventGroupHandle_t eg;
     esp_netif_t *netif;
     int retries;
+    uint8_t disc_reason;         /* last Wi-Fi disconnect reason */
+    char detail[48];             /* second status line: the exact cause of a failure */
     esp_event_handler_instance_t h_wifi, h_ip;
     char *resp;                  /* PSRAM */
     int resp_len;
@@ -208,6 +211,7 @@ void online_init(void)
 
 online_state_t online_state(void) { return O.st; }
 const char *online_msg(void) { return O.msg ? O.msg : ""; }
+const char *online_detail(void) { return O.detail; }
 float online_progress(void) { return O.prog; }
 void online_cancel(void) { O.cancel = true; }
 const char *online_ssid(void) { return O.ssid; }
@@ -223,6 +227,7 @@ void online_ack(void)
     if (O.st != ON_BUSY) {
         O.st = ON_IDLE;
         O.msg = NULL;
+        O.detail[0] = 0;
     }
 }
 
@@ -238,6 +243,9 @@ void online_set_wifi(const char *ssid, const char *pass)
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        const wifi_event_sta_disconnected_t *d = data;
+        O.disc_reason = d ? d->reason : 0;
+        ESP_LOGW(TAG, "wifi disconnected, reason %u (try %d)", O.disc_reason, O.retries);
         if (O.retries++ < 3 && !O.cancel) {
             esp_wifi_connect();
         } else {
@@ -300,6 +308,12 @@ static bool wifi_connect(void)
     memcpy(wc.sta.ssid, O.ssid, strnlen(O.ssid, sizeof(wc.sta.ssid)));
     memcpy(wc.sta.password, O.pass, strnlen(O.pass, sizeof(wc.sta.password)));
     wc.sta.threshold.authmode = O.pass[0] ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_OPEN;
+    wc.sta.pmf_cfg.capable = true;            /* WPA3 / WPA2-WPA3 mixed routers */
+    wc.sta.pmf_cfg.required = false;
+    wc.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
+    wc.sta.scan_method = WIFI_ALL_CHANNEL_SCAN; /* strongest AP of that name, not the first */
+    wc.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+    O.disc_reason = 0;
     esp_wifi_set_config(WIFI_IF_STA, &wc);
     xEventGroupClearBits(O.eg, BIT_UP | BIT_FAIL);
     O.retries = 0;
@@ -352,10 +366,40 @@ static int http(esp_http_client_handle_t c, esp_http_client_method_t m, const ch
     esp_http_client_set_post_field(c, body, body ? (int)strlen(body) : 0);
     O.resp_len = 0;
     O.resp[0] = 0;
-    if (esp_http_client_perform(c) != ESP_OK) {
+    const esp_err_t err = esp_http_client_perform(c);
+    if (err != ESP_OK) {
+        int tls_code = 0, tls_flags = 0;
+        const esp_err_t tls = esp_http_client_get_and_clear_last_tls_error(c, &tls_code, &tls_flags);
+        ESP_LOGW(TAG, "%s %s: %s, tls %s code -0x%04X flags 0x%X", m == HTTP_METHOD_GET ? "GET" : "POST", path,
+                 esp_err_to_name(err), esp_err_to_name(tls), (unsigned)-tls_code, (unsigned)tls_flags);
+        if (tls == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME) {
+            snprintf(O.detail, sizeof(O.detail), "NO INTERNET? (DNS FAILED)");
+        } else if (tls == ESP_ERR_ESP_TLS_FAILED_CONNECT_TO_HOST || tls == ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT) {
+            snprintf(O.detail, sizeof(O.detail), "NO ROUTE TO SERVER (%s)", tls == ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT ? "TIMEOUT" : "REFUSED");
+        } else if (tls_flags) {
+            snprintf(O.detail, sizeof(O.detail), "CERTIFICATE REJECTED (0x%X)", (unsigned)tls_flags);
+        } else if (tls_code) {
+            snprintf(O.detail, sizeof(O.detail), "SECURE LINK FAILED -0x%04X", (unsigned)-tls_code);
+        } else {
+            snprintf(O.detail, sizeof(O.detail), "%.40s", esp_err_to_name(err));
+        }
         return 0;
     }
-    return esp_http_client_get_status_code(c);
+    const int st = esp_http_client_get_status_code(c);
+    if (st != 200) {
+        ESP_LOGW(TAG, "%s -> HTTP %d: %.100s", path, st, O.resp);
+        snprintf(O.detail, sizeof(O.detail), "SERVER SAID %d %.24s", st, O.resp);
+        for (char *q = O.detail; *q; q++) {
+            if ((unsigned char)*q < 32) {   /* first line only */
+                *q = 0;
+                break;
+            }
+            if (*q >= 'a' && *q <= 'z') {
+                *q -= 32;
+            }
+        }
+    }
+    return st;
 }
 
 /* ---------- the sync ---------- */
@@ -476,7 +520,13 @@ static bool do_sync(void)
     O.msg = "TALKING TO SERVER...";
     O.prog = 0.4f;
     uint32_t now = 0;
-    if (http(c, HTTP_METHOD_GET, "/v1/time", NULL, NULL) != 200 || sscanf(O.resp, "T %lu", (unsigned long *)&now) != 1) {
+    int st0 = http(c, HTTP_METHOD_GET, "/v1/time", NULL, NULL);
+    if (st0 == 0 && !O.cancel) {
+        vTaskDelay(pdMS_TO_TICKS(1500));   /* a fresh link sometimes needs a moment (DHCP DNS, captive ARP) */
+        O.detail[0] = 0;
+        st0 = http(c, HTTP_METHOD_GET, "/v1/time", NULL, NULL);
+    }
+    if (st0 != 200 || sscanf(O.resp, "T %lu", (unsigned long *)&now) != 1) {
         O.msg = "SERVER NOT REACHABLE";
         goto close;
     }
@@ -635,6 +685,18 @@ static void job(void *arg)
         O.msg = "CONNECTING...";
         if (!wifi_connect()) {
             O.msg = O.cancel ? "CANCELLED" : "COULD NOT CONNECT";
+            const uint8_t r = O.disc_reason;
+            if (!O.cancel) {
+                snprintf(O.detail, sizeof(O.detail), "%s (REASON %u)",
+                         r == WIFI_REASON_NO_AP_FOUND ? "NETWORK NOT FOUND"
+                         : (r == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT || r == WIFI_REASON_HANDSHAKE_TIMEOUT ||
+                            r == WIFI_REASON_AUTH_FAIL || r == WIFI_REASON_MIC_FAILURE ||
+                            r == WIFI_REASON_CONNECTION_FAIL) ? "WRONG PASSWORD?"
+                         : r == WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY ? "ROUTER SECURITY NOT SUPPORTED"
+                         : r == WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD ? "ROUTER SECURITY TOO OLD"
+                         : r == WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD ? "SIGNAL TOO WEAK"
+                         : r == 0 ? "NO IP ADDRESS (DHCP)" : "WI-FI REFUSED", r);
+            }
         } else {
             ok = do_sync();
         }
@@ -642,7 +704,7 @@ static void job(void *arg)
     wifi_down();
     O.prog = 1.0f;
     O.st = ok ? ON_OK : ON_FAIL;
-    ESP_LOGI(TAG, "%s %s: %s", O.job_sync ? "sync" : "scan", ok ? "ok" : "failed", online_msg());
+    ESP_LOGI(TAG, "%s %s: %s %s", O.job_sync ? "sync" : "scan", ok ? "ok" : "failed", online_msg(), O.detail);
     vTaskDelete(NULL);
 }
 
@@ -656,6 +718,7 @@ static void start_job(bool sync)
     O.st = ON_BUSY;
     O.prog = 0.0f;
     O.msg = sync ? "STARTING WI-FI..." : "SCANNING...";
+    O.detail[0] = 0;
     /* core 0: the IMU task owns core 1 */
     if (xTaskCreatePinnedToCore(job, "online", TASK_STACK, NULL, 3, NULL, 0) != pdPASS) {
         O.st = ON_FAIL;
