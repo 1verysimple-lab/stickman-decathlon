@@ -17,6 +17,9 @@ typedef struct {
 /** Draw facing right with feet on y_feet. Height ~ 95 px at scale 1. */
 void stick_draw(float x, float y_feet, float scale, const stick_pose_t *p, uint16_t body, uint16_t head);
 
+/** Where a hand ends up for this pose (side 0 = far, 1 = near) — for holding things. */
+void stick_hand(float x, float y_feet, float scale, const stick_pose_t *p, int side, float *hx, float *hy);
+
 /** Ground shadow under the figure. */
 void stick_shadow(float x, float y_feet, float scale);
 

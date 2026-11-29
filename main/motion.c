@@ -30,6 +30,10 @@ static struct {
     uint32_t strides;
     float energy;
     float peak_g;
+    float take_dyn, take_up;   /* peaks since the last motion_take_peaks() */
+    float take_gyro;
+    float spin_rate, spin_deg;
+    float ref[3];              /* tilt reference (unit gravity vector) */
     bool primed;
 } M;
 
@@ -61,6 +65,26 @@ static void on_sample(const imu_sample_t *s, float dt)
     M.energy += (mag - M.energy) * k_en;
     if (mag > M.peak_g) {
         M.peak_g = mag;
+    }
+    if (mag > M.take_dyn) {
+        M.take_dyn = mag;
+    }
+    /* The low-pass vector points "up" (an accelerometer at rest reads +1 g
+     * against gravity), so lifting the board adds along it. */
+    const float gl = sqrtf(M.lp[0] * M.lp[0] + M.lp[1] * M.lp[1] + M.lp[2] * M.lp[2]);
+    if (gl > 0.3f) {
+        const float up = (hp[0] * M.lp[0] + hp[1] * M.lp[1] + hp[2] * M.lp[2]) / gl;
+        if (up > M.take_up) {
+            M.take_up = up;
+        }
+        /* spin around the vertical: gyro projected on the gravity direction */
+        const float yaw = (s->gx * M.lp[0] + s->gy * M.lp[1] + s->gz * M.lp[2]) / gl;
+        M.spin_rate += (yaw - M.spin_rate) * (1.0f - expf(-dt / 0.1f));
+        M.spin_deg += yaw * dt;
+    }
+    const float gyro = sqrtf(s->gx * s->gx + s->gy * s->gy + s->gz * s->gz);
+    if (gyro > M.take_gyro) {
+        M.take_gyro = gyro;
     }
 
     int ax = 0;
@@ -154,4 +178,66 @@ void motion_clear_peak(void)
     portENTER_CRITICAL(&s_lock);
     M.peak_g = 0.0f;
     portEXIT_CRITICAL(&s_lock);
+}
+
+void motion_take_peaks(float *dyn_g, float *up_g)
+{
+    portENTER_CRITICAL(&s_lock);
+    if (dyn_g) *dyn_g = M.take_dyn;
+    if (up_g) *up_g = M.take_up;
+    M.take_dyn = 0.0f;
+    M.take_up = 0.0f;
+    portEXIT_CRITICAL(&s_lock);
+}
+
+float motion_take_gyro_peak(void)
+{
+    portENTER_CRITICAL(&s_lock);
+    const float g = M.take_gyro;
+    M.take_gyro = 0.0f;
+    portEXIT_CRITICAL(&s_lock);
+    return g;
+}
+
+float motion_spin_rate(void)
+{
+    portENTER_CRITICAL(&s_lock);
+    const float r = M.spin_rate;
+    portEXIT_CRITICAL(&s_lock);
+    return r;
+}
+
+float motion_spin_deg(void)
+{
+    portENTER_CRITICAL(&s_lock);
+    const float d = M.spin_deg;
+    portEXIT_CRITICAL(&s_lock);
+    return d;
+}
+
+void motion_spin_zero(void)
+{
+    portENTER_CRITICAL(&s_lock);
+    M.spin_deg = 0.0f;
+    portEXIT_CRITICAL(&s_lock);
+}
+
+void motion_set_tilt_ref(void)
+{
+    portENTER_CRITICAL(&s_lock);
+    const float n = sqrtf(M.lp[0] * M.lp[0] + M.lp[1] * M.lp[1] + M.lp[2] * M.lp[2]);
+    for (int i = 0; i < 3; i++) {
+        M.ref[i] = n > 0.1f ? M.lp[i] / n : (i == 2);
+    }
+    portEXIT_CRITICAL(&s_lock);
+}
+
+float motion_tilt_deg(void)
+{
+    portENTER_CRITICAL(&s_lock);
+    const float n = sqrtf(M.lp[0] * M.lp[0] + M.lp[1] * M.lp[1] + M.lp[2] * M.lp[2]);
+    float dot = n > 0.1f ? (M.lp[0] * M.ref[0] + M.lp[1] * M.ref[1] + M.lp[2] * M.ref[2]) / n : 1.0f;
+    portEXIT_CRITICAL(&s_lock);
+    dot = dot > 1.0f ? 1.0f : (dot < -1.0f ? -1.0f : dot);
+    return acosf(dot) * 57.2958f;
 }

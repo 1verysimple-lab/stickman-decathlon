@@ -76,6 +76,15 @@ void stick_draw(float x, float y_feet, float s, const stick_pose_t *p, uint16_t 
     draw_arm(shx, shy, p->sh[1], p->elb[1], s, body);
 }
 
+void stick_hand(float x, float y_feet, float s, const stick_pose_t *p, int side, float *hx, float *hy)
+{
+    const float hipy = y_feet - (THIGH + SHIN) * s * 0.96f + p->hip_dy * s;
+    float shx, shy, ex, ey;
+    limb_end(x, hipy, 3.14159265f - p->lean, TORSO * s, &shx, &shy);
+    limb_end(shx, shy, p->sh[side], UPARM * s, &ex, &ey);
+    limb_end(ex, ey, p->sh[side] + p->elb[side], FOREARM * s, hx, hy);
+}
+
 void stick_pose_stand(stick_pose_t *p)
 {
     memset(p, 0, sizeof(*p));

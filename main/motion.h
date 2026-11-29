@@ -29,3 +29,28 @@ float motion_shake_energy(void);
 /** Largest dynamic acceleration magnitude (g) since the last clear. */
 float motion_peak_g(void);
 void motion_clear_peak(void);
+
+/** Peaks since the previous call, then reset: any-direction dynamic g, and
+ *  upward g (along gravity, i.e. a lift/flick of the board). Short spikes are
+ *  never missed because they're latched at 200 Hz. */
+void motion_take_peaks(float *dyn_g, float *up_g);
+
+/** Largest rotation rate (deg/s, any axis) since the previous call, then reset. */
+float motion_take_gyro_peak(void);
+
+/* ---- Spin (discus) ----
+ * Rotation around the vertical (gravity) axis: turn yourself, or turn the board
+ * like a dial. Signed; direction doesn't matter to the events. */
+
+/** Smoothed spin rate in deg/s. */
+float motion_spin_rate(void);
+/** Degrees turned since motion_spin_zero(). */
+float motion_spin_deg(void);
+void motion_spin_zero(void);
+
+/* ---- Aim (throws, jumps) ---- */
+
+/** Remember the current hold as "level" (0 degrees). */
+void motion_set_tilt_ref(void);
+/** Degrees the board is tilted away from the reference hold (any direction), 0..180. */
+float motion_tilt_deg(void);
