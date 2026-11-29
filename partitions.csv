@@ -1,5 +1,5 @@
 # Name,   Type, SubType, Offset,  Size, Flags
-# Custom 2MB single-app layout: maximizes factory app space (1920K) while keeping NVS + PHY init.
+# 16 MB flash (GD25Q128): one big factory app (8 MB) + NVS + PHY init, rest free for later.
 nvs,      data, nvs,     ,        0x6000,
 phy_init, data, phy,     ,        0x1000,
-factory,  app,  factory, ,        1920K,
+factory,  app,  factory, ,        8M,
