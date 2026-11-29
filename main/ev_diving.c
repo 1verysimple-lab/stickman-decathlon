@@ -31,8 +31,8 @@ static const char *TAG = "diving";
 #define DIVER_Y     170.0f      /* screen y the camera keeps the diver at */
 #define DIVES       3
 #define NTRICK      5
-#define HOLD_T      0.45f       /* hold in a circle to land the trick */
-#define CIRCLE_R    44.0f
+#define HOLD_T      0.38f       /* hold in a circle to land the trick */
+#define CIRCLE_R    48.0f
 #define RING_CX     240.0f
 #define RING_CY     262.0f
 #define RING_RAD    125.0f
@@ -40,6 +40,8 @@ static const char *TAG = "diving";
 #define ENTRY_WIN   0.7f        /* entry circle shows for the last 0.7 s */
 #define BALL_K      2600.0f     /* px/s^2 per unit of tilt (sine) */
 #define PITCH_SIGN  1.0f
+#define ROLL_SIGN   (-1.0f)     /* Blues: left/right was reversed */
+#define TURBULENCE  350.0f
 #define NSPLASH     40
 
 typedef struct {
@@ -221,8 +223,8 @@ static void enter_water(void)
 static void ball_update(float dt)
 {
     /* marble physics: tilt accelerates, friction slows, turbulence nudges */
-    const float ax = BALL_K * (motion_roll() - V.roll0) + (arena_frand() - 0.5f) * 500.0f;
-    const float ay = PITCH_SIGN * BALL_K * (motion_pitch() - V.pitch0) + (arena_frand() - 0.5f) * 500.0f;
+    const float ax = ROLL_SIGN * BALL_K * (motion_roll() - V.roll0) + (arena_frand() - 0.5f) * TURBULENCE;
+    const float ay = PITCH_SIGN * BALL_K * (motion_pitch() - V.pitch0) + (arena_frand() - 0.5f) * TURBULENCE;
     V.bvx += ax * dt;
     V.bvy += ay * dt;
     const float fr = expf(-dt * 2.5f);
