@@ -8,6 +8,8 @@
 static const char *TAG = "scores";
 static score_table_t s_tab[EV_COUNT + 1];   /* last one = decathlon totals */
 
+static void save(int ev);
+
 static void key_for(int ev, char *k)
 {
     snprintf(k, 8, "hs%d", ev);
@@ -30,7 +32,20 @@ void scores_init(void)
             memset(&s_tab[i], 0, sizeof(score_table_t));
         }
     }
+    uint8_t ver = 1;
+    nvs_get_u8(h, "ver", &ver);
     nvs_close(h);
+
+    /* v2: event 9 changed from pole vault (metres) to archery (points). */
+    if (ver < 2) {
+        memset(&s_tab[EV_ARCHERY], 0, sizeof(score_table_t));
+        save(EV_ARCHERY);
+        if (nvs_open("deca", NVS_READWRITE, &h) == ESP_OK) {
+            nvs_set_u8(h, "ver", 2);
+            nvs_commit(h);
+            nvs_close(h);
+        }
+    }
 }
 
 static void save(int ev)

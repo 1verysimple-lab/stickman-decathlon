@@ -91,7 +91,7 @@ void cue_tick(float dt);
 typedef struct { float acc; } cue_approach_t;
 void cue_approach(cue_approach_t *a, float remaining, float range, float dt);
 
-/* ---- rising bar (high jump, pole vault): 3 tries per height, out after 3 misses ---- */
+/* ---- rising bar (high jump): 3 tries per height, out after 3 misses ---- */
 typedef struct {
     float bar;        /* current height */
     float step, max;

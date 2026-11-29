@@ -1,5 +1,6 @@
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include "event.h"
 
 const event_def_t *const g_events[EV_COUNT] = {
@@ -11,7 +12,7 @@ const event_def_t *const g_events[EV_COUNT] = {
     [EV_HURDLES]  = &ev_hurdles,
     [EV_DISCUS]   = &ev_discus,
     [EV_JAVELIN]  = &ev_javelin,
-    [EV_POLEVAULT] = &ev_polevault,
+    [EV_ARCHERY]  = &ev_archery,
     [EV_KAYAK]    = &ev_kayak,
 };
 
@@ -36,6 +37,8 @@ void event_format(const event_def_t *ev, float perf, char *buf, int len)
 {
     if (perf < 0.0f) {
         snprintf(buf, len, "FOUL");
+    } else if (strcmp(ev->unit, "PTS") == 0) {
+        snprintf(buf, len, "%.0f PTS", perf);   /* archery scores are whole points */
     } else {
         snprintf(buf, len, "%.2f %s", perf, ev->unit);
     }
