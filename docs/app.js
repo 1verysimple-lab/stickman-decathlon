@@ -132,14 +132,16 @@ function showAthlete(id) {
   document.title = `${a.tag} · Stickman Decathlon`;
 }
 
+const athUrl = () => `${location.origin}${location.pathname}#athlete=${encodeURIComponent(athId)}`;
+
 $("ath-share").addEventListener("click", async () => {
-  const a = (data?.athletes || []).find((x) => x.id === athId);
-  const url = location.href;
-  const text = a ? `${a.tag} on the Stickman Decathlon leaderboard` : "Stickman Decathlon";
+  const url = athUrl();
   try {
-    if (navigator.share) await navigator.share({ title: text, url });
-    else { await navigator.clipboard.writeText(url); $("ath-shared").textContent = "Link copied!"; }
-  } catch { /* cancelled */ }
+    await navigator.clipboard.writeText(url);
+    $("ath-shared").textContent = "✅ Link copied! Paste it anywhere.";
+  } catch {
+    window.prompt("Copy this link:", url);   // no clipboard access: let them copy it by hand
+  }
 });
 
 /* ---- share card: a 1200 x 630 picture of the athlete ---- */
@@ -205,26 +207,55 @@ async function makeCard(a) {
   return new Promise((ok) => c.toBlob(ok, "image/png"));
 }
 
+let card = null;   // { blob, file, url }
+
 $("ath-card").addEventListener("click", async () => {
   const a = (data?.athletes || []).find((x) => x.id === athId);
   if (!a) return;
-  $("ath-shared").textContent = "Making the card…";
+  const dlg = $("card-dlg");
+  $("card-msg").textContent = "Making the picture…";
+  $("card-img").removeAttribute("src");
+  ["card-save", "card-copy", "card-send"].forEach((b) => ($(b).disabled = true));
+  dlg.showModal();
+  if (card) URL.revokeObjectURL(card.url);
   const blob = await makeCard(a);
   const file = new File([blob], `stickman-${a.tag.toLowerCase().replace(/\s+/g, "-")}.png`, { type: "image/png" });
-  try {
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      await navigator.share({ files: [file], title: `${a.tag} · Stickman Decathlon`, url: location.href });
-      $("ath-shared").textContent = "";
-      return;
-    }
-  } catch { /* cancelled: fall back to a download */ }
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = file.name;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 5000);
-  $("ath-shared").textContent = "Card downloaded!";
+  card = { blob, file, url: URL.createObjectURL(blob) };
+  $("card-img").src = card.url;
+  $("card-msg").textContent = `${a.tag}'s card. Save it, then post it wherever you like.`;
+  $("card-copy").hidden = !(navigator.clipboard && window.ClipboardItem);
+  $("card-send").hidden = !(navigator.canShare && navigator.canShare({ files: [file] }));
+  ["card-save", "card-copy", "card-send"].forEach((b) => ($(b).disabled = false));
 });
+
+$("card-save").addEventListener("click", () => {
+  if (!card) return;
+  const link = document.createElement("a");
+  link.href = card.url;
+  link.download = card.file.name;
+  link.click();
+  $("card-msg").textContent = `✅ Saved as ${card.file.name} (in your Downloads).`;
+});
+
+$("card-copy").addEventListener("click", async () => {
+  if (!card) return;
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": card.blob })]);
+    $("card-msg").textContent = "✅ Picture copied! Paste it into a chat or post.";
+  } catch {
+    $("card-msg").textContent = "This browser won't copy pictures. Use Save picture instead.";
+  }
+});
+
+$("card-send").addEventListener("click", async () => {
+  if (!card) return;
+  try {
+    await navigator.share({ files: [card.file], text: `Stickman Decathlon: ${athUrl()}` });
+  } catch { /* cancelled */ }
+});
+
+$("card-close").addEventListener("click", () => $("card-dlg").close());
+$("card-dlg").addEventListener("click", (e) => { if (e.target === $("card-dlg")) $("card-dlg").close(); });
 
 function route() {
   const m = location.hash.match(/^#athlete=(.+)$/);

@@ -74,8 +74,12 @@
         <p class="ath-nation" id="ath-nation"></p>
         <h3 class="ath-name" id="ath-name"></h3>
         <div class="chips" id="ath-chips"></div>
-        <button class="btn" id="ath-card">Share card</button>
-        <button class="btn ghost" id="ath-share">Copy link</button> <span class="muted small" id="ath-shared"></span>
+        <div class="share-row">
+          <button class="btn" id="ath-card">Make picture</button>
+          <button class="btn ghost" id="ath-share">Copy link</button>
+          <span class="muted small" id="ath-shared"></span>
+        </div>
+        <p class="muted small">Make a picture of this athlete to post anywhere, or copy the link to this page.</p>
       </div>
     </div>
     <h3 class="ath-h">Personal bests</h3>
@@ -150,6 +154,16 @@
   Flashing by <a href="https://github.com/esphome/esp-web-tools">ESP Web Tools</a>. Flags by <a href="https://github.com/lipis/flag-icons">flag-icons</a>.</p>
   <p class="muted">Stickman Decathlon is an original fan-made game for the ESP-Mosaico. Not affiliated with Espressif.</p>
 </footer>
+<dialog id="card-dlg" class="card-dlg">
+  <p class="muted small" id="card-msg">Making the picture…</p>
+  <img id="card-img" alt="Athlete card">
+  <div class="share-row">
+    <button class="btn" id="card-save">Save picture</button>
+    <button class="btn ghost" id="card-copy" hidden>Copy picture</button>
+    <button class="btn ghost" id="card-send" hidden>Share…</button>
+    <button class="btn ghost" id="card-close">Close</button>
+  </div>
+</dialog>
 <script src="app.js"></script>
 </body>
 </html>

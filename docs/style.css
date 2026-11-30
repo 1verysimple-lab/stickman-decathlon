@@ -136,6 +136,11 @@ pre { white-space: pre-wrap; word-break: break-all; background: #0006; padding: 
 .cols p { margin: 0; color: #d5ddf5; }
 footer { padding: 48px 16px 40px; color: var(--muted); font-size: 14px; }
 
+.share-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+.card-dlg { background: var(--panel, #13203f); color: var(--text); border: 2px solid var(--line); border-radius: 10px; padding: 18px; width: min(900px, calc(100vw - 32px)); }
+.card-dlg::backdrop { background: rgba(0, 0, 0, .7); }
+.card-dlg img { display: block; width: 100%; height: auto; border-radius: 6px; margin: 8px 0 4px; background: #0b1530; aspect-ratio: 1200 / 630; }
+
 @media (max-width: 760px) {
   .hero-inner, .board-wrap, .install, .cols { grid-template-columns: 1fr; }
   .runner { max-width: 200px; }
