@@ -559,7 +559,7 @@ static void draw_runner(const runner_t *r, bool me)
     const bool ghost = !me && r == &D.rv[GHOST_RV] && ghost_active();
     stick_draw(x, y - lift, s, &p, r->col, me ? C_WHITE : r->col);
     if (ghost) {
-        gfx_text_c((int)x, (int)(y - lift - 124 * s), ghost_label(), 1, GHOST_COL);
+        gfx_text_c((int)x, (int)(y - lift - 124 * s) - 8, ghost_label(), 2, GHOST_COL);
     }
     if (me && D.ph != PH_RUN) {
         gfx_text_c((int)x, (int)(y - 118 * s), "YOU", 2, C_YELLOW);

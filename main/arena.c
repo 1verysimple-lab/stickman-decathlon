@@ -39,7 +39,7 @@ void arena_target_line(float x, float y_ground)
     gfx_fill_rect((int)x - 1, ARENA_GROUND_TOP + 10, 3, (int)(y_ground - ARENA_GROUND_TOP) + 30, C_GOLD);
     gfx_fill_rect((int)x + 2, ARENA_GROUND_TOP + 10, 34, 16, C_GOLD);
     gfx_text((int)x + 5, ARENA_GROUND_TOP + 14, s_target.label, 1, C_BLACK);
-    gfx_text((int)x + 5, ARENA_GROUND_TOP + 30, s_target.who, 1, C_GOLD);
+    gfx_text((int)x + 5, ARENA_GROUND_TOP + 30, s_target.who, 2, C_GOLD);
 }
 
 void arena_rival_times(int ev, const float def[3], float out[3])

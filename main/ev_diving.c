@@ -515,7 +515,7 @@ static void draw_overlay(void)
         gfx_text_c((int)cx, (int)cy - 12, TRICKS[i].name, 2, here ? C_YELLOW : C_WHITE);
         char pv[8];
         snprintf(pv, sizeof(pv), "%.0f", TRICKS[i].value * (V.count[i] ? 0.5f : 1.0f));
-        gfx_text_c((int)cx, (int)cy + 6, pv, 1, V.count[i] ? C_GREY : C_GOLD);   /* repeats score half */
+        gfx_text_c((int)cx, (int)cy + 5, pv, 2, V.count[i] ? C_GREY : C_GOLD);   /* repeats score half */
     }
     gfx_ring_alpha(TRK_CX, TRK_CY, ENTRY_R, entry ? 4.0f : 1.5f, entry ? C_CYAN : C_WHITE, entry ? 240 : 80);
     if (entry) {

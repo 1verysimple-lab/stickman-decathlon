@@ -1149,7 +1149,7 @@ static void update(float dt)
                 online_ack();
                 online_sync();
             }
-        } else if (hit((rect_t){100, 330, 280, 52}) && !busy && online_update_available()) {
+        } else if (hit((rect_t){100, 334, 280, 48}) && !busy && online_update_available()) {
             click();
             online_ack();
             online_update();
@@ -1259,7 +1259,7 @@ static void render_menu(void)
         }
         flag_draw(act->country, R_CHIP.x + 8 + slide, R_CHIP.y + 6, 42, 28, 1.5f, A.t * 5.0f);
         gfx_text(R_CHIP.x + 60 + slide, R_CHIP.y + 8, act->name, 3, C_WHITE);
-        gfx_text(R_CHIP.x + R_CHIP.w - 8 - gfx_text_width("CHANGE", 1), R_CHIP.y + 16, "CHANGE", 1, C_CYAN);
+        gfx_text(R_CHIP.x + R_CHIP.w - 22, R_CHIP.y + 13, ">", 2, C_CYAN);   /* tap: athletes */
         if (athlete_count() > 1) {
             /* the arrows: one tap = next athlete */
             for (int s = 0; s < 2; s++) {
@@ -1306,9 +1306,9 @@ static void render_events(void)
         gfx_fill_rect(r.x, r.y, r.w, r.h, ok ? C_DARK : RGB(20, 26, 40));
         gfx_fill_rect(r.x, r.y, 4, r.h, ok ? C_CYAN : C_GREY);
         snprintf(buf, sizeof(buf), "%d %s", i + 1, s_ev_names[i]);
-        gfx_text(r.x + 12, r.y + 8, buf, 2, ok ? C_WHITE : C_GREY);
+        gfx_text(r.x + 12, r.y + 6, buf, 2, ok ? C_WHITE : C_GREY);
         format_best(i, buf, sizeof(buf));
-        gfx_text(r.x + 12, r.y + 30, buf, 1, ok ? C_GOLD : C_GREY);
+        gfx_text(r.x + 12, r.y + 26, buf, 2, ok ? C_GOLD : C_GREY);
     }
     button((rect_t){170, 418, 140, 48}, "BACK", false, C_GREY);
 }
@@ -1358,8 +1358,8 @@ static void render_intro(void)
             snprintf(line, sizeof(line), "%s %s  %s", scope, buf, who);
             gfx_text_c(240, 266, line, 2, C_GOLD);
         } else {
-            snprintf(line, sizeof(line), online_have_cache() ? "NO %s RECORD YET - RACE YOUR PB" : "SYNC ONLINE FIRST (SETTINGS)", scope);
-            gfx_text_c(240, 266, line, 1, C_GREY);
+            snprintf(line, sizeof(line), online_have_cache() ? "NO %s RECORD YET" : "SYNC ONLINE FIRST", scope);
+            gfx_text_c(240, 266, line, 2, C_GREY);
         }
     }
     if (A.deca) {
@@ -1514,7 +1514,7 @@ static void render_standings(void)
         flag_draw(lu_country(i), 88, y + 10, 42, 28, 0.0f, 0.0f);
         gfx_text(140, y + 8, p ? p->name : "?", 2, C_WHITE);
         event_format(ev, A.ev_perf[i], perf, sizeof(perf));
-        gfx_text(140, y + 28, perf, 1, A.ev_perf[i] < 0.0f ? C_RED : C_CYAN);
+        gfx_text(140, y + 28, perf, 2, A.ev_perf[i] < 0.0f ? C_RED : C_CYAN);
         snprintf(buf, sizeof(buf), "%d", A.ev_pts[i]);
         gfx_text(432 - gfx_text_width(buf, 3), y + 6, buf, 3, C_YELLOW);
         if (A.deca) {
@@ -1523,7 +1523,7 @@ static void render_standings(void)
                 tot += A.deca_pts[i][e];
             }
             snprintf(buf, sizeof(buf), "TOTAL %d", tot);
-            gfx_text(432 - gfx_text_width(buf, 1), y + 34, buf, 1, C_GREY);
+            gfx_text(432 - gfx_text_width(buf, 2), y + 31, buf, 2, C_GREY);
         }
     }
     if (A.deca) {
@@ -1566,7 +1566,7 @@ static void render_podium(void)
         snprintf(buf, sizeof(buf), "%d. %-8s %5d PTS", k + 1, p ? p->name : "?", A.deca_total[i]);
         gfx_text(82, y, buf, 2, k == 0 ? C_GOLD : C_WHITE);
         if (A.deca_rank[i] == 0) {
-            gfx_text(372, y + 4, "BEST!", 1, C_GOLD);
+            gfx_text(384, y, "BEST!", 2, C_GOLD);
         }
     }
     button((rect_t){170, 404, 140, 48}, "MENU", true, C_GREEN);
@@ -1620,9 +1620,9 @@ static void render_records(void)
         const score_table_t *et = scores_get(i);
         if (et->n) {
             if (et->e[0].country < g_country_count) {
-                flag_draw(et->e[0].country, 370, 52 + i * 30, 21, 14, 0.0f, 0.0f);
+                flag_draw(et->e[0].country, 336, 52 + i * 30, 21, 14, 0.0f, 0.0f);
             }
-            gfx_text(396, 54 + i * 30, et->e[0].name, 1, C_GREY);
+            gfx_text(362, 52 + i * 30, et->e[0].name, 2, C_GREY);
         }
     }
     const score_table_t *t = scores_get(EV_COUNT);
@@ -1758,7 +1758,7 @@ static void render_online(void)
     char buf[64];
     background();
     gfx_text_c(240, 16, "ONLINE", 4, C_CYAN);
-    gfx_text_c(240, 56, "WI-FI IS ONLY ON WHILE YOU SYNC", 1, C_GREY);
+    gfx_text_c(240, 56, "WI-FI IS ONLY ON WHILE YOU SYNC", 2, C_GREY);
     snprintf(buf, sizeof(buf), "WI-FI  %s", online_ssid()[0] ? online_ssid() : "NOT SET UP");
     gfx_text(40, 84, buf, 2, online_ssid()[0] ? C_WHITE : C_ORANGE);
     snprintf(buf, sizeof(buf), "SERVER %s", online_server_configured() ? "READY" : "NOT SET UP YET");
@@ -1772,7 +1772,24 @@ static void render_online(void)
         const uint16_t c = online_state() == ON_OK ? C_GREEN : online_state() == ON_FAIL ? C_ORANGE : C_WHITE;
         gfx_text_c(240, 274, online_msg(), 2, c);
         if (online_detail()[0] && !busy) {
-            gfx_text_c(240, 298, online_detail(), 1, C_ORANGE);
+            /* the exact cause, readable: split over two lines if it's long */
+            const char *d = online_detail();
+            const int len = (int)strlen(d);
+            if (len <= 38) {
+                gfx_text_c(240, 298, d, 2, C_ORANGE);
+            } else {
+                int cut = len / 2;
+                while (cut > 0 && d[cut] != ' ') {
+                    cut--;
+                }
+                if (cut == 0) {
+                    cut = 38;
+                }
+                char a[48];
+                snprintf(a, sizeof(a), "%.*s", cut, d);
+                gfx_text_c(240, 296, a, 2, C_ORANGE);
+                gfx_text_c(240, 316, d + cut + (d[cut] == ' '), 2, C_ORANGE);
+            }
         }
         if (busy) {
             gfx_fill_rect(90, 304, 300, 10, C_DARK);
@@ -1782,12 +1799,11 @@ static void render_online(void)
     if (online_update_available() && !busy) {
         /* newer firmware on the website: one tap installs it (records and athletes stay) */
         snprintf(buf, sizeof(buf), "UPDATE TO %s", online_update_version());
-        button((rect_t){100, 330, 280, 52}, buf, ((int)(A.t * 2.0f) & 1) == 0, C_GOLD);
-        gfx_text_c(240, 388, "KEEPS YOUR RECORDS, ATHLETES AND WI-FI", 1, C_GREY);
+        button((rect_t){100, 334, 280, 48}, buf, ((int)(A.t * 2.0f) & 1) == 0, C_GOLD);
+        gfx_text_c(240, 386, "KEEPS RECORDS + ATHLETES", 2, C_GREY);
     } else {
-        gfx_text_c(240, 336, "UPLOADS YOUR RECORDS AND DOWNLOADS", 1, C_GREY);
-        gfx_text_c(240, 350, "WORLD, NATION AND REGION RECORDS", 1, C_GREY);
-        gfx_text_c(240, 370, "1VERYSIMPLE-LAB.GITHUB.IO/STICKMAN-DECATHLON", 1, C_CYAN);
+        gfx_text_c(240, 346, "SWAPS RECORDS + GHOSTS", 2, C_GREY);
+        gfx_text_c(240, 370, "LEADERBOARD: SETTINGS > QR", 2, C_CYAN);
     }
     button((rect_t){170, 404, 140, 48}, "BACK", false, C_GREY);
 }
@@ -1891,7 +1907,7 @@ static void render_players(void)
     for (int i = 0; i < PLAYER_MAX; i++) {
         draw_card(i, i == player_active_index(), true);
     }
-    gfx_text_c(240, 390, "TAP AN ATHLETE TO PLAY AS THEM", 1, C_CYAN);
+    gfx_text_c(240, 386, "TAP AN ATHLETE TO PLAY AS THEM", 2, C_CYAN);
     button((rect_t){170, 404, 140, 48}, "BACK", false, C_GREY);
 }
 
@@ -1900,7 +1916,7 @@ static void render_lineup(void)
     char buf[24];
     background();
     gfx_text_c(240, 10, "WHO'S PLAYING?", 3, C_YELLOW);
-    gfx_text_c(240, 40, "TAP UP TO 4 ATHLETES - THEY TAKE TURNS", 1, C_CYAN);
+    gfx_text_c(240, 40, "TAP UP TO 4 ATHLETES - TAKE TURNS", 2, C_CYAN);
     for (int i = 0; i < PLAYER_MAX; i++) {
         const int pos = lineup_pos(i);
         draw_card(i, pos >= 0, false);
@@ -1914,7 +1930,7 @@ static void render_lineup(void)
             gfx_text_c(r.x + r.w - 26, r.y + 45, buf, 2, C_BLACK);
         }
     }
-    gfx_text_c(240, 388, "MORE ATHLETES: TAP YOUR NAME IN THE MENU", 1, C_GREY);
+    gfx_text_c(240, 386, "ADD ATHLETES: TAP YOUR NAME", 2, C_GREY);
     button((rect_t){40, 404, 190, 52}, "BACK", false, C_GREY);
     snprintf(buf, sizeof(buf), A.nlu > 1 ? "START %dP" : "START", A.nlu);
     button((rect_t){250, 404, 190, 52}, buf, A.nlu > 0, C_GREEN);

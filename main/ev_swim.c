@@ -486,7 +486,7 @@ static void draw_swimmer(const swimmer_t *s, bool me, bool ghost, bool on_block,
     }
     if (ghost) {
         gfx_fill_circle_alpha(x, y, 8.5f, GHOST_COL, 150);
-        gfx_text_c((int)x, (int)y - 26, ghost_label(), 1, GHOST_COL);
+        gfx_text_c((int)x, (int)y - 32, ghost_label(), 2, GHOST_COL);
     } else {
         gfx_fill_circle(x, y, 8.0f, C_BLACK);
         gfx_fill_circle(x, y, 7.0f, s->cap);

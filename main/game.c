@@ -1342,7 +1342,7 @@ static void draw_rival_kayak(void)
         draw_kayak(&G.cpu, &spr_kayak_player, &spr_kayak_player_0, &spr_kayak_player_1, 110, false);
         const float sy = sy_of(G.cpu.d);
         if (sy > 20.0f && sy < LCD_H - 20.0f) {
-            gfx_text_c((int)G.cpu.x, (int)sy - 50, ghost_label(), 1, GHOST_COL);
+            gfx_text_c((int)G.cpu.x, (int)sy - 58, ghost_label(), 2, GHOST_COL);
         }
         return;
     }

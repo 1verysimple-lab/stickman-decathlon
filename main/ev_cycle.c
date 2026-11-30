@@ -609,7 +609,7 @@ static void render(void)
         float gx, gy, ghx, ghy;
         oval_at(C.rv[0].d * M2PX, C.rv[0].lane, &gx, &gy, &ghx, &ghy, NULL);
         if (arena_rows((int)gy - 34, (int)gy - 20)) {
-            gfx_text_c((int)gx, (int)gy - 32, ghost_label(), 1, GHOST_COL);
+            gfx_text_c((int)gx, (int)gy - 38, ghost_label(), 2, GHOST_COL);
         }
     }
     if (C.ph != PH_READY || C.t > 0.3f) {
