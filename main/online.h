@@ -3,9 +3,9 @@
 /*
  * Online leaderboard, offline-first.
  *
- * Wi-Fi is OFF during play. It's only brought up for a Wi-Fi scan or a sync
- * that the player starts, on a background task, and torn down completely
- * afterwards (Wi-Fi driver, netif, HTTP client and TLS buffers all freed).
+ * Wi-Fi is OFF during play. The radio is only switched on for a Wi-Fi scan, a sync
+ * or a firmware update that the player starts, on a background task, and switched
+ * off afterwards (HTTP client and TLS buffers freed; the driver stays set up).
  * The game loop keeps running; the UI polls online_state() / online_msg().
  *
  * A sync: get the server time -> register this board once (small proof of
@@ -66,3 +66,12 @@ bool online_have_cache(void);
 float online_record(const event_def_t *ev, opp_mode_t mode, const char *cc, char *who, int who_len);
 const char *online_region_of(const char *cc);
 const char *online_region_name(const char *cc);
+
+/* firmware updates (checked during every sync, from the website) */
+bool online_update_available(void);
+/** Newer version on offer, e.g. "1.2.1" ("" = none). */
+const char *online_update_version(void);
+/** Download + install it in the background, then restart into it. */
+void online_update(void);
+/** Call once the game runs fine: keeps a freshly installed update (no rollback). */
+void online_mark_good(void);

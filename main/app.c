@@ -606,6 +606,13 @@ static void update(float dt)
     switch (A.sc) {
     case SC_MENU:
         A.nlu = 0;   /* no session: "me" is the active athlete */
+        {
+            static bool confirmed;
+            if (!confirmed && A.t > 3.0f) {
+                online_mark_good();   /* a new update runs fine: keep it */
+                confirmed = true;
+            }
+        }
         A.chip_flash = fmaxf(0.0f, A.chip_flash - dt * 3.0f);
         if (athlete_count() > 1 && (hit(R_CHIP_PREV) || hit(R_CHIP_NEXT))) {
             cycle_athlete(hit(R_CHIP_PREV) ? -1 : 1);
@@ -996,6 +1003,10 @@ static void update(float dt)
                 online_ack();
                 online_sync();
             }
+        } else if (hit((rect_t){100, 330, 280, 52}) && !busy && online_update_available()) {
+            click();
+            online_ack();
+            online_update();
         } else if ((hit((rect_t){170, 404, 140, 48}) || A.in.btn_boot) && !busy) {
             click();
             online_ack();
@@ -1124,6 +1135,12 @@ static void render_menu(void)
     button(R_EVENTS, "EVENTS", false, C_CYAN);
     button(R_RECORDS, "RECORDS", false, C_CYAN);
     button(R_SETTINGS, "SETTINGS", false, C_CYAN);
+    if (online_update_available() && ((int)(A.t * 2.0f) & 1) == 0) {
+        /* a newer version is on the website */
+        const int bx = R_SETTINGS.x + R_SETTINGS.w - 70, by = R_SETTINGS.y - 10;
+        gfx_fill_rect(bx, by, 76, 18, C_GOLD);
+        gfx_text(bx + 4, by + 2, "UPDATE!", 2, C_BLACK);
+    }
     const score_table_t *t = scores_get(EV_COUNT);
     if (t->n) {
         snprintf(buf, sizeof(buf), "BEST DECATHLON %ld PTS", (long)t->e[0].pts);
@@ -1489,7 +1506,11 @@ static void render_settings(void)
     static const int secs[10] = {66, 60, 55, 50, 47, 43, 39, 37, 35, 33};
     snprintf(buf, sizeof(buf), "~%d S PER 200 M", secs[kayak_get_level() - 1]);
     gfx_text_c(240, 262, buf, 2, C_WHITE);
-    button((rect_t){120, 286, 240, 48}, "ONLINE", false, C_CYAN);
+    if (online_update_available()) {
+        button((rect_t){120, 286, 240, 48}, "ONLINE: UPDATE!", true, C_GOLD);
+    } else {
+        button((rect_t){120, 286, 240, 48}, "ONLINE", false, C_CYAN);
+    }
     gfx_text_c(240, 346, "ANTHEM MELODIES: NATIONAL ANTHEMS OF", 1, C_GREY);
     gfx_text_c(240, 360, "THE WORLD BY MAICARONS - CC BY 4.0", 1, C_GREY);
     snprintf(buf, sizeof(buf), "FIRMWARE %s", esp_app_get_description()->version);
@@ -1525,9 +1546,16 @@ static void render_online(void)
             gfx_fill_rect(90, 304, (int)(300 * online_progress()), 10, C_CYAN);
         }
     }
-    gfx_text_c(240, 336, "UPLOADS YOUR RECORDS AND DOWNLOADS", 1, C_GREY);
-    gfx_text_c(240, 350, "WORLD, NATION AND REGION RECORDS", 1, C_GREY);
-    gfx_text_c(240, 370, "1VERYSIMPLE-LAB.GITHUB.IO/STICKMAN-DECATHLON", 1, C_CYAN);
+    if (online_update_available() && !busy) {
+        /* newer firmware on the website: one tap installs it (records and athletes stay) */
+        snprintf(buf, sizeof(buf), "UPDATE TO %s", online_update_version());
+        button((rect_t){100, 330, 280, 52}, buf, ((int)(A.t * 2.0f) & 1) == 0, C_GOLD);
+        gfx_text_c(240, 388, "KEEPS YOUR RECORDS, ATHLETES AND WI-FI", 1, C_GREY);
+    } else {
+        gfx_text_c(240, 336, "UPLOADS YOUR RECORDS AND DOWNLOADS", 1, C_GREY);
+        gfx_text_c(240, 350, "WORLD, NATION AND REGION RECORDS", 1, C_GREY);
+        gfx_text_c(240, 370, "1VERYSIMPLE-LAB.GITHUB.IO/STICKMAN-DECATHLON", 1, C_CYAN);
+    }
     button((rect_t){170, 404, 140, 48}, "BACK", false, C_GREY);
 }
 

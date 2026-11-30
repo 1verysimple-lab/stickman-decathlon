@@ -14,6 +14,9 @@
 #include "esp_heap_caps.h"
 #include "esp_random.h"
 #include "esp_app_desc.h"
+#include "esp_https_ota.h"
+#include "esp_ota_ops.h"
+#include "esp_system.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "sha256.h"
@@ -36,6 +39,8 @@ static const char *TAG = "online";
 #define RESP_MAX           6144
 #define POW_BITS           18
 #define DECA_RULES         1       /* decathlon totals ("deca"): bump if the points tables change */
+/* firmware updates come from the website (GitHub Pages): version.json + the app image */
+#define UPDATE_BASE "https://1verysimple-lab.github.io/stickman-decathlon/firmware/"
 #define TASK_STACK         16384   /* internal RAM: the task writes NVS; TLS handshake + PSA need room */
 
 /* ---------- cache layout (lb partition) ---------- */
@@ -78,7 +83,10 @@ static struct {
     lb_cache_t *cache;           /* PSRAM */
     bool cache_ok;
     /* job */
-    bool job_sync;
+    bool job_sync, job_update;
+    /* firmware update offered by the website ("" = none newer) */
+    char upd_ver[16];
+    uint32_t upd_bytes;
     EventGroupHandle_t eg;
     esp_netif_t *netif;
     int retries;
@@ -122,6 +130,8 @@ const char *online_region_name(const char *cc)
     return !strcmp(r, "nordic") ? "NORDIC" : !strcmp(r, "europe") ? "EUROPE" : !strcmp(r, "americas") ? "AMERICAS" : "ASIA-PACIFIC";
 }
 
+static int ver_cmp(const char *a, const char *b);
+
 /* ---------- NVS ---------- */
 
 static void load_str(nvs_handle_t h, const char *k, char *out, size_t n)
@@ -143,6 +153,8 @@ static void save_net(void)
     nvs_set_str(h, "id", O.dev_id);
     nvs_set_str(h, "key", O.dev_key);
     nvs_set_u32(h, "last", O.last_sync);
+    nvs_set_str(h, "upd", O.upd_ver);
+    nvs_set_u32(h, "updb", O.upd_bytes);
     nvs_commit(h);
     nvs_close(h);
 }
@@ -190,10 +202,15 @@ void online_init(void)
         load_str(h, "key", O.dev_key, sizeof(O.dev_key));
         load_str(h, "api", O.api, sizeof(O.api));
         nvs_get_u32(h, "last", &O.last_sync);
+        load_str(h, "upd", O.upd_ver, sizeof(O.upd_ver));
+        nvs_get_u32(h, "updb", &O.upd_bytes);
         nvs_close(h);
     }
     if (!O.api[0]) {
         snprintf(O.api, sizeof(O.api), "%s", ONLINE_API);
+    }
+    if (O.upd_ver[0] && ver_cmp(O.upd_ver, esp_app_get_description()->version) <= 0) {
+        O.upd_ver[0] = 0;   /* already running it (or newer) */
     }
     if (O.cache) {
         load_cache();
@@ -684,6 +701,151 @@ out:
     return ok;
 }
 
+/* ---------- firmware updates (over the air) ---------- */
+
+/* "1.10.2" vs "1.9.7": <0, 0, >0 */
+static int ver_cmp(const char *a, const char *b)
+{
+    for (int i = 0; i < 3; i++) {
+        const long x = strtol(a, (char **)&a, 10), y = strtol(b, (char **)&b, 10);
+        if (x != y) {
+            return x < y ? -1 : 1;
+        }
+        a += *a == '.';
+        b += *b == '.';
+    }
+    return 0;
+}
+
+/* Ask the website which firmware is current. Silent: a failed check changes nothing. */
+static void check_update(void)
+{
+    O.resp = heap_caps_malloc(RESP_MAX, MALLOC_CAP_SPIRAM);
+    if (!O.resp) {
+        return;
+    }
+    O.resp_len = 0;
+    O.resp[0] = 0;
+    esp_http_client_config_t cfg = {
+        .url = UPDATE_BASE "version.json",
+        .crt_bundle_attach = esp_crt_bundle_attach,
+        .timeout_ms = HTTP_TIMEOUT_MS,
+        .event_handler = on_http,
+        .buffer_size = 2048,
+        .user_agent = "StickmanDecathlon (ESP32-S31)",
+    };
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    if (c && esp_http_client_perform(c) == ESP_OK && esp_http_client_get_status_code(c) == 200) {
+        /* {"version": "1.2.0", "app_bytes": 2217456, ...}: tiny, no JSON parser needed */
+        char ver[16] = "";
+        unsigned long bytes = 0;
+        const char *v = strstr(O.resp, "\"version\"");
+        const char *b = strstr(O.resp, "\"app_bytes\"");
+        if (v && b && sscanf(strchr(v, ':') + 1, " \"%15[0-9.]\"", ver) == 1 && sscanf(strchr(b, ':') + 1, " %lu", &bytes) == 1) {
+            const char *mine = esp_app_get_description()->version;
+            const esp_partition_t *next = esp_ota_get_next_update_partition(NULL);
+            const bool newer = ver_cmp(ver, mine) > 0 && next && bytes > 0 && bytes <= next->size;
+            ESP_LOGI(TAG, "website firmware %s (%lu bytes), running %s%s", ver, bytes, mine, newer ? ": UPDATE AVAILABLE" : "");
+            snprintf(O.upd_ver, sizeof(O.upd_ver), "%s", newer ? ver : "");
+            O.upd_bytes = newer ? (uint32_t)bytes : 0;
+            save_net();
+        }
+    } else {
+        ESP_LOGW(TAG, "update check failed");
+    }
+    if (c) {
+        esp_http_client_cleanup(c);
+    }
+    heap_caps_free(O.resp);
+    O.resp = NULL;
+}
+
+/* Download the new app into the spare slot, verify it, switch to it. The running
+ * game is never touched: a failed or cancelled download just leaves it as it was. */
+static bool do_update(void)
+{
+    esp_http_client_config_t http = {
+        .url = UPDATE_BASE "stickman-decathlon.bin",
+        .crt_bundle_attach = esp_crt_bundle_attach,
+        .timeout_ms = 20000,
+        .buffer_size = 4096,
+        .buffer_size_tx = 1024,
+        .keep_alive_enable = true,
+        .user_agent = "StickmanDecathlon (ESP32-S31)",
+    };
+    esp_https_ota_config_t oc = {.http_config = &http};
+    esp_https_ota_handle_t h = NULL;
+    O.msg = "DOWNLOADING...";
+    O.prog = 0.4f;
+    esp_err_t e = esp_https_ota_begin(&oc, &h);
+    if (e != ESP_OK) {
+        ESP_LOGE(TAG, "ota begin: %s", esp_err_to_name(e));
+        O.msg = "UPDATE SERVER NOT REACHABLE";
+        snprintf(O.detail, sizeof(O.detail), "%.40s", esp_err_to_name(e));
+        return false;
+    }
+    /* is it really our game? (never install some other project's image) */
+    esp_app_desc_t nd;
+    if (esp_https_ota_get_img_desc(h, &nd) != ESP_OK ||
+            strcmp(nd.project_name, esp_app_get_description()->project_name)) {
+        ESP_LOGE(TAG, "ota: not our firmware ('%s')", nd.project_name);
+        O.msg = "THAT'S NOT OUR FIRMWARE";
+        esp_https_ota_abort(h);
+        return false;
+    }
+    ESP_LOGI(TAG, "ota: downloading %s", nd.version);
+    const int total = esp_https_ota_get_image_size(h);
+    while ((e = esp_https_ota_perform(h)) == ESP_ERR_HTTPS_OTA_IN_PROGRESS) {
+        if (O.cancel) {
+            esp_https_ota_abort(h);
+            O.msg = "CANCELLED";
+            return false;
+        }
+        const int got = esp_https_ota_get_image_len_read(h);
+        const int all = total > 0 ? total : (int)O.upd_bytes;
+        if (all > 0) {
+            O.prog = 0.4f + 0.55f * (float)got / (float)all;
+        }
+    }
+    if (e != ESP_OK || !esp_https_ota_is_complete_data_received(h)) {
+        ESP_LOGE(TAG, "ota download: %s", esp_err_to_name(e));
+        O.msg = "DOWNLOAD FAILED";
+        snprintf(O.detail, sizeof(O.detail), "%.40s", esp_err_to_name(e));
+        esp_https_ota_abort(h);
+        return false;
+    }
+    O.msg = "CHECKING...";
+    e = esp_https_ota_finish(h);   /* verifies the image, then makes it the boot app */
+    if (e != ESP_OK) {
+        ESP_LOGE(TAG, "ota finish: %s", esp_err_to_name(e));
+        O.msg = e == ESP_ERR_OTA_VALIDATE_FAILED ? "DOWNLOAD DAMAGED" : "UPDATE FAILED";
+        snprintf(O.detail, sizeof(O.detail), "%.40s", esp_err_to_name(e));
+        return false;
+    }
+    ESP_LOGI(TAG, "ota: %s installed, restarting", nd.version);
+    O.upd_ver[0] = 0;
+    O.upd_bytes = 0;
+    save_net();
+    O.msg = "UPDATED! RESTARTING...";
+    O.prog = 1.0f;
+    return true;
+}
+
+bool online_update_available(void) { return O.upd_ver[0] != 0; }
+const char *online_update_version(void) { return O.upd_ver; }
+
+/* Called once the game has run fine for a few seconds: a freshly installed
+ * update is kept. (Until then, a crash at start rolls back to the old one.) */
+void online_mark_good(void)
+{
+    esp_ota_img_states_t st;
+    const esp_partition_t *run = esp_ota_get_running_partition();
+    if (run && esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {
+        esp_ota_mark_app_valid_cancel_rollback();
+        ESP_LOGI(TAG, "new firmware %s confirmed", esp_app_get_description()->version);
+    }
+}
+
 /* ---------- the job task ---------- */
 
 static void job(void *arg)
@@ -741,23 +903,34 @@ static void job(void *arg)
                          : r == WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD ? "SIGNAL TOO WEAK"
                          : r == 0 ? "NO IP ADDRESS (DHCP)" : "WI-FI REFUSED", r);
             }
+        } else if (O.job_update) {
+            ok = do_update();
         } else {
             ok = do_sync();
+            if (!O.cancel) {
+                check_update();   /* Wi-Fi is on anyway: is there newer firmware? */
+            }
         }
     }
     wifi_down();
     O.prog = 1.0f;
     O.st = ok ? ON_OK : ON_FAIL;
-    ESP_LOGI(TAG, "%s %s: %s %s", O.job_sync ? "sync" : "scan", ok ? "ok" : "failed", online_msg(), O.detail);
+    ESP_LOGI(TAG, "%s %s: %s %s", O.job_update ? "update" : O.job_sync ? "sync" : "scan", ok ? "ok" : "failed",
+             online_msg(), O.detail);
+    if (ok && O.job_update) {
+        vTaskDelay(pdMS_TO_TICKS(1800));   /* let "UPDATED!" show */
+        esp_restart();
+    }
     vTaskDelete(NULL);
 }
 
-static void start_job(bool sync)
+static void start_job(bool sync, bool update)
 {
     if (O.st == ON_BUSY) {
         return;
     }
     O.job_sync = sync;
+    O.job_update = update;
     O.cancel = false;
     O.st = ON_BUSY;
     O.prog = 0.0f;
@@ -773,7 +946,7 @@ static void start_job(bool sync)
 void online_scan(void)
 {
     O.naps = 0;
-    start_job(false);
+    start_job(false, false);
 }
 
 void online_sync(void)
@@ -788,7 +961,15 @@ void online_sync(void)
         O.msg = "SET UP WI-FI FIRST";
         return;
     }
-    start_job(true);
+    start_job(true, false);
+}
+
+void online_update(void)
+{
+    if (!O.upd_ver[0] || !O.ssid[0] || O.st == ON_BUSY) {
+        return;
+    }
+    start_job(true, true);
 }
 
 /* ---------- records for opponents ---------- */

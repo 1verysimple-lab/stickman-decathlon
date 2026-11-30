@@ -22,3 +22,6 @@ CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
 CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
 # Wi-Fi credentials live in our own NVS namespace, not the driver's.
 # CONFIG_ESP_WIFI_NVS_ENABLED is not set
+
+# Over-the-air updates: a new app that fails to start rolls back to the old one.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
