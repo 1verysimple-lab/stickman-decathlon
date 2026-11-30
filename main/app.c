@@ -113,6 +113,8 @@ static struct {
     int bright;              /* screen brightness step: 0 high, 1 medium, 2 low */
     scene_t qr_back;         /* where BACK on the QR screen goes */
     bool daily;              /* playing the daily challenge */
+    bool paused;             /* single events: hold BOOT to pause */
+    float boot_hold;         /* how long BOOT has been held */
     int twist;               /* its twist (twist_t) */
     int chip_dir;            /* which arrow was tapped: -1 / +1 */
     opp_mode_t opp;          /* who to race: my PB / nation / region / world record */
@@ -303,6 +305,7 @@ static void click(void)
 
 static void go(scene_t sc)
 {
+    A.paused = false;
     A.sc = sc;
     A.t = 0.0f;
     A.confirm_reset = false;
@@ -392,6 +395,7 @@ static void format_best(int ev, char *buf, int len)
 
 static const rect_t R_DECA = {40, 176, 190, 56}, R_EVENTS = {250, 176, 190, 56};
 static const rect_t R_DAILY = {40, 312, 400, 50};
+static const rect_t R_PAUSE_GO = {90, 170, 300, 56}, R_PAUSE_AGAIN = {90, 240, 300, 56}, R_PAUSE_QUIT = {90, 310, 300, 56};
 static const char *const s_twist_short[3] = {"", "TURBO", "MIRROR"};
 static const rect_t R_RECORDS = {40, 244, 190, 56}, R_SETTINGS = {250, 244, 190, 56};
 static const rect_t R_LEFT = {40, 316, 190, 52}, R_RIGHT = {250, 316, 190, 52};
@@ -686,6 +690,48 @@ static void kb_type(char *buf, int max, char ch)
     }
 }
 
+/* off the start line: opponent, ghost, colours, then the event itself */
+static void begin_play(void)
+{
+    motion_reset();
+    /* the record to race: cached from the last sync (or none = your PB) */
+    {
+        char who[24] = "";
+        const float rec = A.opp == OPP_PB ? my_pb(A.ev)
+                          : online_record(g_events[A.ev], A.opp, my_cc(), who, sizeof(who));
+        if (A.opp == OPP_PB) {
+            snprintf(who, sizeof(who), "%s", my_name());
+        }
+        arena_set_target(rec, s_opp_short[A.opp], who);
+        /* ghost racing: the recorded run of that record (or your PB) */
+        ghost_select(A.ev, A.opp, my_slot(), my_name(), my_cc() ? my_cc() : "");
+        ghost_rec_begin();
+        const float pace = rec > 0.0f ? rec : my_pb(EV_KAYAK);
+        if (A.ev == EV_KAYAK && pace <= 0.0f) {
+            kayak_set_level(3);   /* a new athlete: a beginner's rival (~55 s) */
+        } else if (A.ev == EV_KAYAK) {
+            /* no ghost yet: the CPU paces itself on the record or your PB */
+            static const int secs[10] = {66, 60, 55, 50, 47, 43, 39, 37, 35, 33};
+            int best = 0;
+            for (int i = 1; i < 10; i++) {
+                if (fabsf(secs[i] - pace) < fabsf(secs[best] - pace)) {
+                    best = i;
+                }
+            }
+            kayak_set_level(best + 1);
+        }
+    }
+    /* the athlete wears the nation's colours: jersey + headband */
+    {
+        uint16_t body, band;
+        colours_of(my_country(), &body, &band);
+        stick_player_set(body, band);
+    }
+    rewind_begin(g_events[A.ev]);
+    g_events[A.ev]->start();
+    go(SC_PLAY);
+}
+
 static void update(float dt)
 {
     A.t += dt;
@@ -776,43 +822,7 @@ static void update(float dt)
         }
         if (hit(R_RIGHT) || A.in.btn_ai) {
             click();
-            motion_reset();
-            /* the record to race: cached from the last sync (or none = your PB) */
-            {
-                char who[24] = "";
-                const float rec = A.opp == OPP_PB ? my_pb(A.ev)
-                                  : online_record(g_events[A.ev], A.opp, my_cc(), who, sizeof(who));
-                if (A.opp == OPP_PB) {
-                    snprintf(who, sizeof(who), "%s", my_name());
-                }
-                arena_set_target(rec, s_opp_short[A.opp], who);
-                /* ghost racing: the recorded run of that record (or your PB) */
-                ghost_select(A.ev, A.opp, my_slot(), my_name(), my_cc() ? my_cc() : "");
-                ghost_rec_begin();
-                const float pace = rec > 0.0f ? rec : my_pb(EV_KAYAK);
-                if (A.ev == EV_KAYAK && pace <= 0.0f) {
-                    kayak_set_level(3);   /* a new athlete: a beginner's rival (~55 s) */
-                } else if (A.ev == EV_KAYAK) {
-                    /* no ghost yet: the CPU paces itself on the record or your PB */
-                    static const int secs[10] = {66, 60, 55, 50, 47, 43, 39, 37, 35, 33};
-                    int best = 0;
-                    for (int i = 1; i < 10; i++) {
-                        if (fabsf(secs[i] - pace) < fabsf(secs[best] - pace)) {
-                            best = i;
-                        }
-                    }
-                    kayak_set_level(best + 1);
-                }
-            }
-            /* the athlete wears the nation's colours: jersey + headband */
-            {
-                uint16_t body, band;
-                colours_of(my_country(), &body, &band);
-                stick_player_set(body, band);
-            }
-            rewind_begin(g_events[A.ev]);
-            g_events[A.ev]->start();
-            go(SC_PLAY);
+            begin_play();
         } else if (hit(R_LEFT) || A.in.btn_boot) {
             click();
             A.deca = false;
@@ -821,6 +831,30 @@ static void update(float dt)
         break;
 
     case SC_PLAY: {
+        /* single events (not the daily, not a decathlon): hold BOOT for a pause menu */
+        const bool can_pause = !A.daily && !A.deca;
+        A.boot_hold = board_btn_boot_down() ? A.boot_hold + dt : 0.0f;
+        if (can_pause && !A.paused && A.boot_hold >= 0.5f) {
+            A.paused = true;
+            click();
+            audio_set_water_level(0.0f);
+        }
+        if (A.paused) {
+            if (hit(R_PAUSE_GO)) {
+                click();
+                A.paused = false;
+                A.boot_hold = -1.0f;   /* don't re-pause on the same hold */
+            } else if (hit(R_PAUSE_AGAIN)) {
+                click();
+                A.paused = false;
+                begin_play();          /* straight back to the start line */
+            } else if (hit(R_PAUSE_QUIT)) {
+                click();
+                A.paused = false;
+                go(A.nlu > 1 ? SC_MENU : SC_EVENTS);
+            }
+            break;
+        }
         /* daily TURBO: the whole event runs faster */
         const float edt = (A.daily && A.twist == TWIST_TURBO) ? dt * TURBO_SPEED : dt;
         const bool over = g_events[A.ev]->update(edt, &A.in);
@@ -1397,6 +1431,9 @@ static void render_intro(void)
         gfx_text_c(240, 42, buf, 2, C_CYAN);
     }
     gfx_text_c(240, 72, ev->name, 4, C_WHITE);
+    if (!A.daily && !A.deca) {
+        gfx_text_c(240, 106, "HOLD BOOT = PAUSE", 2, C_GREY);
+    }
     for (int i = 0; i < 4 && ev->how[i]; i++) {
         gfx_text_c(240, 132 + i * 26, ev->how[i], 2, C_WHITE);
     }
@@ -2187,7 +2224,16 @@ static void render(void)
     case SC_MENU:     render_menu(); break;
     case SC_EVENTS:   render_events(); break;
     case SC_INTRO:    render_intro(); break;
-    case SC_PLAY:     g_events[A.ev]->render(); break;
+    case SC_PLAY:
+        g_events[A.ev]->render();
+        if (A.paused) {
+            gfx_fill_rect_alpha(0, 0, LCD_W, LCD_H, C_BLACK, 170);
+            gfx_text_c(240, 104, "PAUSED", 5, C_WHITE);
+            button(R_PAUSE_GO, "RESUME", true, C_GREEN);
+            button(R_PAUSE_AGAIN, "RESTART", false, C_YELLOW);
+            button(R_PAUSE_QUIT, "QUIT", false, C_GREY);
+        }
+        break;
     case SC_REPLAY:   render_replay(); break;
     case SC_RESULT:   render_result(); break;
     case SC_SUMMARY:  render_summary(); break;

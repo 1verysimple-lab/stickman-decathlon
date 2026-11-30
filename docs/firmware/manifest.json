@@ -1,6 +1,6 @@
 {
   "name": "Stickman Decathlon",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "home_assistant_domain": "",
   "new_install_prompt_erase": false,
   "builds": [
