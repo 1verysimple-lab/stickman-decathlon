@@ -4,7 +4,7 @@ const EVENTS = [
   ["cycle", "CYCLING 750 M", "Tilt-pedal the straights, lean through the bends."],
   ["shot", "SHOT PUT", "Tilt to aim, then one hard push."],
   ["discus", "DISCUS", "Shake to spin up, punch on the buzz."],
-  ["swim", "SWIM 200 M", "Tilt your cap around the pool, keep off the walls."],
+  ["swim", "SWIM 200 M", "Push off the block, tilt in rhythm, save energy, push at every wall."],
   ["dive", "HIGH DIVING", "Roll the ball into trick circles, rip the entry."],
   ["hammer", "HAMMER THROW", "Roll the ball round the ring, tap in the green."],
   ["javelin", "JAVELIN", "Rhythm run-up, aim, thrust before the line."],
