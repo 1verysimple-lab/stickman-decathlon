@@ -102,6 +102,8 @@ static struct {
     float car_rest;          /* time resting on one flag (anthem preview) */
     float tilt0, tilt_rep;   /* carousel tilt baseline, repeat timer */
     int confirm_del;         /* athlete slot waiting for a second tap, -1 none */
+    float chip_flash;        /* menu chip glow after a quick switch */
+    int chip_dir;            /* which arrow was tapped: -1 / +1 */
     opp_mode_t opp;          /* who to race: my PB / nation / region / world record */
     char wifi_ssid[33];      /* network picked in the list */
     char wifi_pass[65];
@@ -148,6 +150,26 @@ static int athlete_count(void)
         n += player_get(i)->name[0] != 0;
     }
     return n;
+}
+
+/* menu quick switch: the next signed-up athlete in direction dir (wraps) */
+static void cycle_athlete(int dir)
+{
+    const int cur = player_active_index();
+    for (int k = 1; k <= PLAYER_MAX; k++) {
+        const int i = ((cur + dir * k) % PLAYER_MAX + PLAYER_MAX) % PLAYER_MAX;
+        if (player_get(i)->name[0]) {
+            if (i != cur) {
+                player_set_active(i);
+                A.chip_flash = 1.0f;
+                A.chip_dir = dir;
+                A.rib.init = false;   /* new headband colours: restart the ribbon */
+                audio_play_pitch(SND_BELL, 0.4f, dir > 0 ? 1.3f : 1.1f);
+                board_vibrate(15);
+            }
+            return;
+        }
+    }
 }
 
 /* jersey + headband for a nation */
@@ -417,6 +439,8 @@ static void finish_event(void)
 
 /* athlete screens */
 static const rect_t R_CHIP = {100, 128, 280, 40};
+static const rect_t R_CHIP_PREV = {50, 128, 46, 40};   /* quick switch arrows */
+static const rect_t R_CHIP_NEXT = {384, 128, 46, 40};
 #define KEY_COLS 7
 static const char *const s_keys = "ABCDEFGHIJKLMNOPQRSTUVWXYZ-.0123456789";   /* + SPACE, DEL */
 #define NKEYS 38
@@ -582,7 +606,10 @@ static void update(float dt)
     switch (A.sc) {
     case SC_MENU:
         A.nlu = 0;   /* no session: "me" is the active athlete */
-        if (hit(R_CHIP)) {
+        A.chip_flash = fmaxf(0.0f, A.chip_flash - dt * 3.0f);
+        if (athlete_count() > 1 && (hit(R_CHIP_PREV) || hit(R_CHIP_NEXT))) {
+            cycle_athlete(hit(R_CHIP_PREV) ? -1 : 1);
+        } else if (hit(R_CHIP)) {
             click();
             if (player_active()) {
                 go(SC_PLAYERS);
@@ -833,10 +860,16 @@ static void update(float dt)
                 click();
                 open_editor(i);
             } else if (hit(r)) {
+                /* pick and go: straight back to the start screen */
                 click();
                 player_set_active(i);
                 A.confirm_del = -1;
+                A.chip_flash = 1.0f;
+                A.chip_dir = 0;
+                A.rib.init = false;
                 audio_play_pitch(SND_BELL, 0.4f, 1.3f);
+                go(SC_MENU);
+                break;
             }
         }
         if (hit((rect_t){170, 404, 140, 48}) || A.in.btn_boot) {
@@ -1061,9 +1094,29 @@ static void render_menu(void)
     gfx_fill_rect(R_CHIP.x, R_CHIP.y, R_CHIP.w, R_CHIP.h, C_DARK);
     gfx_fill_rect(R_CHIP.x, R_CHIP.y + R_CHIP.h - 2, R_CHIP.w, 2, act ? my_jersey() : C_CYAN);
     if (act) {
-        flag_draw(act->country, R_CHIP.x + 8, R_CHIP.y + 6, 42, 28, 1.5f, A.t * 5.0f);
-        gfx_text(R_CHIP.x + 60, R_CHIP.y + 8, act->name, 3, C_WHITE);
-        gfx_text(R_CHIP.x + R_CHIP.w - 8 - gfx_text_width("SWITCH", 1), R_CHIP.y + 16, "SWITCH", 1, C_CYAN);
+        /* a quick switch slides the new name in from the arrow's side */
+        const float f = A.chip_flash;
+        const int slide = (int)(A.chip_dir * 24.0f * f * f);
+        if (f > 0.0f) {
+            gfx_fill_rect_alpha(R_CHIP.x, R_CHIP.y, R_CHIP.w, R_CHIP.h, my_jersey(), (uint8_t)(90.0f * f));
+        }
+        flag_draw(act->country, R_CHIP.x + 8 + slide, R_CHIP.y + 6, 42, 28, 1.5f, A.t * 5.0f);
+        gfx_text(R_CHIP.x + 60 + slide, R_CHIP.y + 8, act->name, 3, C_WHITE);
+        gfx_text(R_CHIP.x + R_CHIP.w - 8 - gfx_text_width("CHANGE", 1), R_CHIP.y + 16, "CHANGE", 1, C_CYAN);
+        if (athlete_count() > 1) {
+            /* the arrows: one tap = next athlete */
+            for (int s = 0; s < 2; s++) {
+                const rect_t r = s ? R_CHIP_NEXT : R_CHIP_PREV;
+                const bool lit = f > 0.0f && A.chip_dir == (s ? 1 : -1);
+                gfx_fill_rect(r.x, r.y, r.w, r.h, C_DARK);
+                gfx_fill_rect(r.x, r.y + r.h - 2, r.w, 2, lit ? C_WHITE : C_CYAN);
+                const float cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f - 1.0f;
+                const float d = s ? 1.0f : -1.0f;
+                const float xs[4] = {cx - 7 * d, cx + 8 * d, cx - 7 * d, cx - 7 * d};
+                const float ys[4] = {cy - 11, cy, cy + 11, cy + 11};
+                gfx_fill_quad(xs, ys, lit ? C_WHITE : C_YELLOW);
+            }
+        }
     } else if (((int)(A.t * 2.0f) & 1) == 0) {
         gfx_text_c(240, R_CHIP.y + 13, "TAP TO SIGN UP", 2, C_YELLOW);
     }
