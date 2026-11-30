@@ -113,8 +113,8 @@ static struct {
     int bright;              /* screen brightness step: 0 high, 1 medium, 2 low */
     scene_t qr_back;         /* where BACK on the QR screen goes */
     bool daily;              /* playing the daily challenge */
-    bool paused;             /* single events: hold BOOT to pause */
-    float boot_hold;         /* how long BOOT has been held */
+    bool paused;             /* single events: hold the AI button to pause */
+    float boot_hold;         /* how long the AI button has been held */
     int twist;               /* its twist (twist_t) */
     int chip_dir;            /* which arrow was tapped: -1 / +1 */
     opp_mode_t opp;          /* who to race: my PB / nation / region / world record */
@@ -831,9 +831,13 @@ static void update(float dt)
         break;
 
     case SC_PLAY: {
-        /* single events (not the daily, not a decathlon): hold BOOT for a pause menu */
+        /* single events (not the daily, not a decathlon): hold the AI button (on top) for a
+         * pause menu. There it's only the pause button: the events' "tap" is the screen. */
         const bool can_pause = !A.daily && !A.deca;
-        A.boot_hold = board_btn_boot_down() ? A.boot_hold + dt : 0.0f;
+        if (can_pause) {
+            A.in.btn_ai = false;
+        }
+        A.boot_hold = board_btn_ai_down() ? A.boot_hold + dt : 0.0f;
         if (can_pause && !A.paused && A.boot_hold >= 0.5f) {
             A.paused = true;
             click();
@@ -1432,7 +1436,7 @@ static void render_intro(void)
     }
     gfx_text_c(240, 72, ev->name, 4, C_WHITE);
     if (!A.daily && !A.deca) {
-        gfx_text_c(240, 106, "HOLD BOOT = PAUSE", 2, C_GREY);
+        gfx_text_c(240, 106, "HOLD AI BUTTON = PAUSE", 2, C_GREY);
     }
     for (int i = 0; i < 4 && ev->how[i]; i++) {
         gfx_text_c(240, 132 + i * 26, ev->how[i], 2, C_WHITE);
