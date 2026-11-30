@@ -38,6 +38,7 @@
 #include "online.h"
 #include "ghost.h"
 #include "nvs.h"
+#include "qr_board.h"
 
 static const char *TAG = "app";
 
@@ -61,7 +62,7 @@ typedef enum {
     SC_MENU, SC_EVENTS, SC_INTRO, SC_PLAY, SC_RESULT, SC_SUMMARY, SC_RECORDS, SC_SETTINGS,
     SC_PLAYERS, SC_NAME, SC_COUNTRY, SC_CARD, SC_REPLAY,
     SC_ONLINE, SC_WIFI_LIST, SC_WIFI_PASS,
-    SC_LINEUP, SC_STANDINGS,
+    SC_LINEUP, SC_STANDINGS, SC_ABOUT, SC_QR,
 } scene_t;
 
 #define LU_MAX 4   /* athletes in one hot-seat session */
@@ -109,6 +110,7 @@ static struct {
     bool batt_ok;            /* there is a gauge and it answered */
     float batt_t;            /* time to the next reading */
     int bright;              /* screen brightness step: 0 high, 1 medium, 2 low */
+    scene_t qr_back;         /* where BACK on the QR screen goes */
     int chip_dir;            /* which arrow was tapped: -1 / +1 */
     opp_mode_t opp;          /* who to race: my PB / nation / region / world record */
     char wifi_ssid[33];      /* network picked in the list */
@@ -201,7 +203,6 @@ static void cycle_athlete(int dir)
 /* ---------- battery + screen brightness ---------- */
 
 static const uint8_t s_bright_lv[3] = {255, 150, 70};
-static const char *const s_bright_name[3] = {"SCREEN HIGH", "SCREEN MEDIUM", "SCREEN LOW"};
 
 static void bright_apply(bool save)
 {
@@ -524,6 +525,12 @@ static void finish_event(void)
 
 /* athlete screens */
 static const rect_t R_CHIP = {100, 128, 280, 40};
+static const rect_t R_BACK_LOW = {170, 418, 140, 48};   /* BACK at the bottom of the settings screens */
+enum { SET_SOUND, SET_BUZZ, SET_SCREEN, SET_BATT, SET_ONLINE, SET_QR, SET_ABOUT, SET_ROWS };
+static rect_t set_row(int i)
+{
+    return (rect_t){20, 64 + i * 49, 440, 43};
+}
 static const rect_t R_CHIP_PREV = {50, 128, 46, 40};   /* quick switch arrows */
 static const rect_t R_CHIP_NEXT = {384, 128, 46, 40};
 #define KEY_COLS 7
@@ -931,7 +938,12 @@ static void update(float dt)
         break;
 
     case SC_RECORDS:
-        if (hit((rect_t){40, 418, 190, 48})) {
+        if (hit((rect_t){170, 418, 140, 48})) {
+            click();
+            A.confirm_reset = false;
+            A.qr_back = SC_RECORDS;
+            go(SC_QR);
+        } else if (hit((rect_t){24, 418, 140, 48})) {
             click();
             if (A.confirm_reset) {
                 scores_clear_all();
@@ -940,7 +952,7 @@ static void update(float dt)
             } else {
                 A.confirm_reset = true;
             }
-        } else if (hit((rect_t){250, 418, 190, 48}) || A.in.btn_boot) {
+        } else if (hit((rect_t){316, 418, 140, 48}) || A.in.btn_boot) {
             click();
             go(SC_MENU);
         }
@@ -1068,25 +1080,57 @@ static void update(float dt)
         break;
 
     case SC_SETTINGS:
-        if (hit((rect_t){56, 96, 178, 52})) {
-            board_haptics_enable(!board_haptics_enabled());
-            kayak_save_prefs();
+        for (int i = 0; i < SET_ROWS; i++) {
+            if (!hit(set_row(i))) {
+                continue;
+            }
             click();
-        } else if (hit((rect_t){246, 96, 178, 52})) {
-            audio_enable(!audio_enabled());
-            kayak_save_prefs();
-            click();
-        } else if (hit((rect_t){120, 196, 240, 52})) {
-            click();
-            online_ack();
-            go(SC_ONLINE);
-        } else if (hit((rect_t){56, 288, 220, 48})) {
-            click();
-            A.bright = (A.bright + 1) % 3;
-            bright_apply(true);
-        } else if (hit((rect_t){170, 404, 140, 48}) || A.in.btn_boot) {
+            switch (i) {
+            case SET_SOUND:
+                audio_enable(!audio_enabled());
+                kayak_save_prefs();
+                break;
+            case SET_BUZZ:
+                board_haptics_enable(!board_haptics_enabled());
+                kayak_save_prefs();
+                board_vibrate(60);
+                break;
+            case SET_SCREEN:
+                A.bright = (A.bright + 1) % 3;
+                bright_apply(true);
+                break;
+            case SET_ONLINE:
+                online_ack();
+                go(SC_ONLINE);
+                break;
+            case SET_QR:
+                A.qr_back = SC_SETTINGS;
+                go(SC_QR);
+                break;
+            case SET_ABOUT:
+                go(SC_ABOUT);
+                break;
+            default:
+                break;
+            }
+        }
+        if (A.sc == SC_SETTINGS && (hit(R_BACK_LOW) || A.in.btn_boot)) {
             click();
             go(SC_MENU);
+        }
+        break;
+
+    case SC_ABOUT:
+        if (hit(R_BACK_LOW) || A.in.btn_boot) {
+            click();
+            go(SC_SETTINGS);
+        }
+        break;
+
+    case SC_QR:
+        if (hit(R_BACK_LOW) || A.in.btn_boot) {
+            click();
+            go(A.qr_back);
         }
         break;
 
@@ -1588,40 +1632,123 @@ static void render_records(void)
         snprintf(buf, sizeof(buf), "DECATHLON      --");
     }
     gfx_text(28, 52 + 10 * 30 + 6, buf, 2, C_GOLD);
-    button((rect_t){40, 418, 190, 48}, A.confirm_reset ? "SURE? TAP" : "RESET", A.confirm_reset, C_RED);
-    button((rect_t){250, 418, 190, 48}, "BACK", false, C_GREY);
+    button((rect_t){24, 418, 140, 48}, A.confirm_reset ? "SURE?" : "RESET", A.confirm_reset, C_RED);
+    button((rect_t){170, 418, 140, 48}, "ONLINE QR", false, C_CYAN);
+    button((rect_t){316, 418, 140, 48}, "BACK", false, C_GREY);
+}
+
+/* one settings card: accent edge, label left, value right (+ ">" if it opens a screen) */
+static void set_card(int i, const char *label, const char *value, uint16_t accent, uint16_t vcol, bool opens)
+{
+    const rect_t r = set_row(i);
+    gfx_fill_rect(r.x, r.y, r.w, r.h, C_DARK);
+    gfx_fill_rect(r.x, r.y, 5, r.h, accent);
+    gfx_text(r.x + 18, r.y + (r.h - 14) / 2, label, 2, C_WHITE);
+    int right = r.x + r.w - 16;
+    if (opens) {
+        gfx_text(right - 12, r.y + (r.h - 14) / 2, ">", 2, accent);
+        right -= 26;
+    }
+    if (value && value[0]) {
+        gfx_text(right - gfx_text_width(value, 2), r.y + (r.h - 14) / 2, value, 2, vcol);
+    }
+}
+
+/* ON / OFF switch on the right of a card */
+static void set_switch(int i, bool on)
+{
+    const rect_t r = set_row(i);
+    const int w = 64, h = 26, x = r.x + r.w - 16 - w, y = r.y + (r.h - h) / 2;
+    gfx_fill_rect(x, y, w, h, on ? C_GREEN : RGB(50, 58, 80));
+    gfx_fill_rect(on ? x + w - 24 : x + 2, y + 2, 22, h - 4, C_WHITE);
+    gfx_text(on ? x + 8 : x + 28, y + 6, on ? "ON" : "OFF", 2, on ? C_BLACK : C_WHITE);
 }
 
 static void render_settings(void)
 {
-    char buf[64];
+    char buf[48];
     background();
-    gfx_text_c(240, 20, "SETTINGS", 4, C_CYAN);
-    gfx_text(56, 76, "FEEL", 2, C_GREY);
-    button((rect_t){56, 96, 178, 52}, board_haptics_enabled() ? "BUZZ ON" : "BUZZ OFF", board_haptics_enabled(), C_GREEN);
-    button((rect_t){246, 96, 178, 52}, audio_enabled() ? "SOUND ON" : "SOUND OFF", audio_enabled(), C_GREEN);
-    gfx_text(56, 176, "RECORDS, GHOSTS, UPDATES", 2, C_GREY);
-    if (online_update_available()) {
-        button((rect_t){120, 196, 240, 52}, "ONLINE: UPDATE!", true, C_GOLD);
-    } else {
-        button((rect_t){120, 196, 240, 52}, "ONLINE", false, C_CYAN);
-    }
-    gfx_text(56, 268, "BATTERY", 2, C_GREY);
-    button((rect_t){56, 288, 220, 48}, s_bright_name[A.bright], A.bright > 0, C_GREEN);
+    gfx_text_c(240, 16, "SETTINGS", 4, C_CYAN);
+
+    set_card(SET_SOUND, "SOUND", "", C_GREEN, C_WHITE, false);
+    set_switch(SET_SOUND, audio_enabled());
+    set_card(SET_BUZZ, "BUZZ", "", C_GREEN, C_WHITE, false);
+    set_switch(SET_BUZZ, board_haptics_enabled());
+    static const char *const bright[3] = {"HIGH", "MEDIUM", "LOW"};
+    set_card(SET_SCREEN, "SCREEN", bright[A.bright], C_YELLOW, C_YELLOW, false);
+
+    /* battery: icon + charge, not a button */
     if (A.batt_ok) {
-        batt_icon(296, 292, false);
-        snprintf(buf, sizeof(buf), "%d%%", A.batt.pct);
-        gfx_text(340, 292, buf, 2, batt_colour());
-        snprintf(buf, sizeof(buf), "%.2f V %s", A.batt.mv / 1000.0f, A.batt.charging ? "CHARGING" : "");
-        gfx_text(296, 316, buf, 1, C_GREY);
+        snprintf(buf, sizeof(buf), "%d%%%s", A.batt.pct, A.batt.charging ? " CHARGING" : "");
+        set_card(SET_BATT, "BATTERY", buf, batt_colour(), batt_colour(), false);
+        const rect_t r = set_row(SET_BATT);
+        batt_icon(r.x + 130, r.y + (r.h - 16) / 2, false);
     } else {
-        gfx_text(296, 304, "NO GAUGE", 1, C_GREY);
+        set_card(SET_BATT, "BATTERY", "NO GAUGE", C_GREY, C_GREY, false);
     }
-    gfx_text_c(240, 346, "ANTHEM MELODIES: NATIONAL ANTHEMS OF", 1, C_GREY);
-    gfx_text_c(240, 360, "THE WORLD BY MAICARONS - CC BY 4.0", 1, C_GREY);
+
+    /* online: say what's waiting there */
+    if (online_update_available()) {
+        snprintf(buf, sizeof(buf), "UPDATE %s!", online_update_version());
+        set_card(SET_ONLINE, "ONLINE", buf, C_GOLD, ((int)(A.t * 2.0f) & 1) ? C_GOLD : C_WHITE, true);
+    } else if (!online_ssid()[0]) {
+        set_card(SET_ONLINE, "ONLINE", "SET UP WI-FI", C_CYAN, C_GREY, true);
+    } else {
+        set_card(SET_ONLINE, "ONLINE", online_have_cache() ? "SYNCED" : "NOT SYNCED", C_CYAN,
+                 online_have_cache() ? C_GREEN : C_GREY, true);
+    }
+    set_card(SET_QR, "LEADERBOARD QR", "", C_CYAN, C_WHITE, true);
+    snprintf(buf, sizeof(buf), "V%s", esp_app_get_description()->version);
+    set_card(SET_ABOUT, "ABOUT", buf, C_GREY, C_GREY, true);
+    button(R_BACK_LOW, "BACK", false, C_GREY);
+}
+
+static void render_about(void)
+{
+    char buf[48];
+    background();
+    gfx_text_c(240, 16, "ABOUT", 4, C_CYAN);
+    gfx_text_c(240, 72, "STICKMAN DECATHLON", 3, C_YELLOW);
     snprintf(buf, sizeof(buf), "FIRMWARE %s", esp_app_get_description()->version);
-    gfx_text_c(240, 378, buf, 1, C_GREY);
-    button((rect_t){170, 404, 140, 48}, "BACK", false, C_GREY);
+    gfx_text_c(240, 112, buf, 2, C_WHITE);
+    snprintf(buf, sizeof(buf), "ESP-MOSAICO BOARD V1.%d", board_revision() == 10 ? 0 : 2);
+    gfx_text_c(240, 136, buf, 2, C_GREY);
+
+    gfx_text_c(240, 182, "ANTHEM MELODIES", 2, C_GOLD);
+    gfx_text_c(240, 206, "NATIONAL ANTHEMS OF THE WORLD", 2, C_WHITE);
+    gfx_text_c(240, 230, "BY MAICARONS", 2, C_WHITE);
+    gfx_text_c(240, 254, "LICENSE CC BY 4.0", 2, C_GREY);
+
+    gfx_text_c(240, 300, "AN ORIGINAL FAN-MADE GAME", 2, C_WHITE);
+    gfx_text_c(240, 324, "NOT AFFILIATED WITH ESPRESSIF", 2, C_GREY);
+    gfx_text_c(240, 360, "RECORDS + FLASHER ONLINE:", 2, C_CYAN);
+    gfx_text_c(240, 382, "SETTINGS > LEADERBOARD QR", 2, C_CYAN);
+    button(R_BACK_LOW, "BACK", false, C_GREY);
+}
+
+static void render_qr(void)
+{
+    background();
+    gfx_text_c(240, 12, "LEADERBOARD", 3, C_YELLOW);
+    /* white square with a 3-module quiet zone, 8 px per module */
+    const int px = 8, quiet = 3;
+    const int size = (QR_BOARD_N + 2 * quiet) * px;
+    const int x0 = (LCD_W - size) / 2, y0 = 46;
+    gfx_fill_rect(x0, y0, size, size, C_WHITE);
+    for (int r = 0; r < QR_BOARD_N; r++) {
+        const int y = y0 + (quiet + r) * px;
+        if (y + px <= gfx_clip_y0() || y >= gfx_clip_y1()) {
+            continue;
+        }
+        for (int c = 0; c < QR_BOARD_N; c++) {
+            if (QR_BOARD[r][c] == '#') {
+                gfx_fill_rect(x0 + (quiet + c) * px, y, px, px, C_BLACK);
+            }
+        }
+    }
+    gfx_text_c(240, y0 + size + 10, "SCAN WITH YOUR PHONE", 2, C_WHITE);
+    gfx_text_c(240, y0 + size + 32, "WORLD RECORDS + ATHLETES", 2, C_GREY);
+    button(R_BACK_LOW, "BACK", false, C_GREY);
 }
 
 /* ---------- online screens ---------- */
@@ -1915,6 +2042,8 @@ static void render(void)
     case SC_CARD:     render_card(); break;
     case SC_LINEUP:   render_lineup(); break;
     case SC_STANDINGS: render_standings(); break;
+    case SC_ABOUT:    render_about(); break;
+    case SC_QR:       render_qr(); break;
     }
     if (A.touching && A.sc != SC_PLAY && A.sc != SC_REPLAY) {
         gfx_ring_alpha((float)A.in.tx, (float)A.in.ty, 20.0f, 3.0f, C_WHITE, 200);
