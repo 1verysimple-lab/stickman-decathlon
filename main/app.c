@@ -348,6 +348,8 @@ static void player_look(uint16_t *body, uint16_t *band)
     stick_player_gear(gear);
 }
 
+#define MASCOT_Y 464   /* the flag bearer runs in his own lane at the bottom */
+
 static void mascot(void)
 {
     const uint8_t c = my_country();
@@ -360,13 +362,13 @@ static void mascot(void)
         p.sh[1] = 1.95f;   /* near arm up and forward, gripping the pole */
         p.elb[1] = 0.55f;
     }
-    stick_shadow(A.jog_x, 416, 0.8f);
+    stick_shadow(A.jog_x, MASCOT_Y, 0.8f);
     stick_style(band, &A.rib);
-    stick_draw(A.jog_x, 416, 0.8f, &p, body, C_WHITE);
+    stick_draw(A.jog_x, MASCOT_Y, 0.8f, &p, body, C_WHITE);
     if (flag) {
         float hx, hy;
-        stick_hand(A.jog_x, 416, 0.8f, &p, 1, &hx, &hy);
-        const float top = hy - 50.0f;
+        stick_hand(A.jog_x, MASCOT_Y, 0.8f, &p, 1, &hx, &hy);
+        const float top = hy - 44.0f;
         /* the cloth streams back from the pole as he runs */
         flag_draw_flip(c, hx - 47.0f, top + 1.0f, 46, 31, 3.5f, A.t * 8.0f);
         gfx_fill_rect((int)hx - 1, (int)top, 3, (int)(hy + 20.0f - top), RGB(225, 225, 235));
@@ -408,11 +410,11 @@ static void format_best(int ev, char *buf, int len)
 
 /* ---------- scenes: update ---------- */
 
-static const rect_t R_DECA = {40, 176, 190, 56}, R_EVENTS = {250, 176, 190, 56};
-static const rect_t R_DAILY = {40, 312, 400, 50};
+static const rect_t R_DECA = {40, 176, 190, 52}, R_EVENTS = {250, 176, 190, 52};
+static const rect_t R_DAILY = {40, 296, 400, 46};
 static const rect_t R_PAUSE_GO = {90, 170, 300, 56}, R_PAUSE_AGAIN = {90, 240, 300, 56}, R_PAUSE_QUIT = {90, 310, 300, 56};
 static const char *const s_twist_short[3] = {"", "TURBO", "MIRROR"};
-static const rect_t R_RECORDS = {40, 244, 126, 56}, R_TROPHY = {177, 244, 126, 56}, R_SETTINGS = {314, 244, 126, 56};
+static const rect_t R_RECORDS = {40, 236, 126, 52}, R_TROPHY = {177, 236, 126, 52}, R_SETTINGS = {314, 236, 126, 52};
 static const rect_t R_LEFT = {40, 316, 190, 52}, R_RIGHT = {250, 316, 190, 52};
 static const rect_t R_REPLAY = {150, 380, 180, 46};
 
@@ -929,7 +931,7 @@ static void update(float dt)
         if (A.jog_x < -30.0f) {
             A.rib.init = false;
         }
-        stick_ribbon_follow(&A.rib, A.jog_x, 416, 0.8f, &jp, -110.0f, 0.0f, dt);
+        stick_ribbon_follow(&A.rib, A.jog_x, MASCOT_Y, 0.8f, &jp, -110.0f, 0.0f, dt);
     }
 
     switch (A.sc) {
@@ -1586,9 +1588,12 @@ static void render_menu(void)
     }
     const score_table_t *t = scores_get(EV_COUNT);
     if (t->n) {
-        snprintf(buf, sizeof(buf), "BEST DECATHLON %ld PTS", (long)t->e[0].pts);
-        gfx_text_c(240, 374, buf, 2, C_GOLD);
+        snprintf(buf, sizeof(buf), "BEST DECA %ld", (long)t->e[0].pts);
+        gfx_text(10, 9, buf, 2, C_GOLD);   /* top-left, opposite the battery */
     }
+    /* the jogger's own running lane */
+    gfx_fill_rect(0, MASCOT_Y + 4, LCD_W, LCD_H - MASCOT_Y - 4, RGB(196, 84, 60));
+    gfx_fill_rect(0, MASCOT_Y + 4, LCD_W, 2, RGB(240, 240, 240));
     mascot();
 }
 
