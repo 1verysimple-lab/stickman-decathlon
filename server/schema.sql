@@ -62,3 +62,16 @@ CREATE TABLE IF NOT EXISTS daily (
   PRIMARY KEY (day, device, tag)
 );
 CREATE INDEX IF NOT EXISTS daily_board ON daily (day, sk);
+
+-- athlete profiles for the website: trophy shelf (bits), gear worn, victory dance, daily streak
+CREATE TABLE IF NOT EXISTS athletes (
+  device   TEXT NOT NULL,
+  tag      TEXT NOT NULL,
+  cc       TEXT NOT NULL,
+  trophies INTEGER NOT NULL,
+  gear     INTEGER NOT NULL,
+  dance    INTEGER NOT NULL,
+  streak   INTEGER NOT NULL,
+  at       INTEGER NOT NULL,
+  PRIMARY KEY (device, tag)
+);

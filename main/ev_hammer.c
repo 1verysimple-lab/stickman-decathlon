@@ -260,7 +260,7 @@ static void render(void)
         p.sh[0] = -1.2f;
         p.lean = 0.3f;
     } else if (Q.ph == PH_DONE && attempts_best(&Q.att) >= 0.0f) {
-        stick_pose_victory(&p, Q.t);
+        stick_pose_celebrate(&p, Q.t);
     }
     const float ax = sx_of(0.0f);
     arena_target_line(sx_of(arena_target()), GROUND_Y);

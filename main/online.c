@@ -26,6 +26,7 @@
 #include "online.h"
 #include "ghost.h"
 #include "daily.h"
+#include "trophies.h"
 
 static const char *TAG = "online";
 
@@ -689,6 +690,22 @@ static bool do_sync(void)
             len += snprintf(body + len, BODY_MAX - len, "S deca %d %s %s %ld\n", DECA_RULES, tag,
                             g_countries[e->country].code, (long)e->pts);
         }
+    }
+    /* athlete profiles for the website: trophies, gear, dance, daily streak */
+    for (int i = 0; i < PLAYER_MAX && len < BODY_MAX - 96; i++) {
+        const player_t *p = player_get(i);
+        if (!p || !p->name[0] || p->country >= g_country_count) {
+            continue;
+        }
+        char tag[PLAYER_NAME_LEN + 1];
+        snprintf(tag, sizeof(tag), "%s", p->name);
+        for (char *c = tag; *c; c++) {
+            if (*c == ' ') {
+                *c = '_';
+            }
+        }
+        len += snprintf(body + len, BODY_MAX - len, "A %s %s %lx %u %d %d\n", tag, g_countries[p->country].code,
+                        (unsigned long)trophy_bits(i), (unsigned)gear_worn(i), dance_of(i), daily_streak());
     }
     /* today's daily challenge results */
     if (O.cache_ok && O.cache->daily.day) {

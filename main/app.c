@@ -346,6 +346,7 @@ static void player_look(uint16_t *body, uint16_t *band)
     }
     stick_player_set(*body, *band);
     stick_player_gear(gear);
+    stick_player_dance(dance_of(my_slot()));
 }
 
 #define MASCOT_Y 464   /* the flag bearer runs in his own lane at the bottom */
@@ -1373,11 +1374,15 @@ static void update(float dt)
             go(SC_MENU);
         } else if (A.troom_page == 0) {
             for (int g = 0; g < GEAR_COUNT; g++) {
-                if (hit((rect_t){24, 64 + g * 62, 432, 56}) && gear_unlocked(player_active_index(), (gear_id_t)g)) {
+                if (hit((rect_t){24, 64 + g * 56, 432, 50}) && gear_unlocked(player_active_index(), (gear_id_t)g)) {
                     click();
                     gear_toggle(player_active_index(), (gear_id_t)g);
                     A.rib.init = false;
                 }
+            }
+            if (hit((rect_t){24, 64 + GEAR_COUNT * 56, 432, 50})) {
+                click();
+                dance_next(player_active_index());
             }
         }
         break;
@@ -1801,7 +1806,7 @@ static void podium_athlete(int lu_i, int x, int y_feet, bool winner)
     colours_of(lu_country(lu_i), &body, &band);
     stick_pose_t p;
     if (winner) {
-        stick_pose_victory(&p, A.t);
+        stick_pose_dance(&p, dance_of(A.lu[lu_i]), A.t);
     } else {
         stick_pose_stand(&p);
         p.sh[0] = p.sh[1] = 0.25f + 0.08f * sinf(A.t * 2.0f + lu_i);   /* a little applause sway */
@@ -1921,7 +1926,7 @@ static void render_summary(void)
         gfx_text_c(240, 352, "WHAT A WORKOUT!", 2, C_CYAN);
     }
     stick_pose_t p;
-    stick_pose_victory(&p, A.t);
+    stick_pose_celebrate(&p, A.t);
     stick_shadow(400, 436, 0.8f);
     stick_draw(400, 436, 0.8f, &p, my_jersey(), C_WHITE);
     if (my_country() < g_country_count) {
@@ -2053,20 +2058,38 @@ static void render_trophy(void)
     if (A.troom_page == 0) {
         gfx_text_c(240, 46, "GEAR - TAP TO WEAR", 2, C_CYAN);
         for (int g = 0; g < GEAR_COUNT; g++) {
-            const int y = 64 + g * 62;
+            const int y = 64 + g * 56;
             const bool un = gear_unlocked(slot, (gear_id_t)g);
-            gfx_fill_rect(24, y, 432, 56, C_DARK);
-            gfx_fill_rect(24, y, 5, 56, un ? C_GOLD : C_GREY);
-            gfx_text(42, y + 8, g_gear[g].name, 2, un ? C_WHITE : C_GREY);
+            gfx_fill_rect(24, y, 432, 50, C_DARK);
+            gfx_fill_rect(24, y, 5, 50, un ? C_GOLD : C_GREY);
+            gfx_text(42, y + 6, g_gear[g].name, 2, un ? C_WHITE : C_GREY);
             if (un) {
                 const bool on = gear_on(slot, (gear_id_t)g);
-                gfx_fill_rect(372, y + 15, 64, 26, on ? C_GREEN : RGB(50, 58, 80));
-                gfx_text(on ? 384 : 400, y + 21, on ? "ON" : "OFF", 2, on ? C_BLACK : C_WHITE);
-                gfx_text(42, y + 30, "UNLOCKED", 2, C_GREEN);
+                gfx_fill_rect(372, y + 12, 64, 26, on ? C_GREEN : RGB(50, 58, 80));
+                gfx_text(on ? 384 : 400, y + 18, on ? "ON" : "OFF", 2, on ? C_BLACK : C_WHITE);
+                gfx_text(42, y + 27, "UNLOCKED", 2, C_GREEN);
             } else {
                 snprintf(buf, sizeof(buf), "EARN %s", g_trophies[g_gear[g].unlock].name);
-                gfx_text(42, y + 30, buf, 2, C_GREY);
+                gfx_text(42, y + 27, buf, 2, C_GREY);
             }
+        }
+        {
+            /* victory dance: tap to cycle through the unlocked ones */
+            const int y = 64 + GEAR_COUNT * 56;
+            gfx_fill_rect(24, y, 432, 50, C_DARK);
+            gfx_fill_rect(24, y, 5, 50, C_CYAN);
+            snprintf(buf, sizeof(buf), "DANCE: %s", g_dance_names[dance_of(slot)]);
+            gfx_text(42, y + 6, buf, 2, C_WHITE);
+            int n = 0;
+            for (int d = 0; d < DANCE_COUNT; d++) {
+                n += dance_unlocked(slot, d);
+            }
+            snprintf(buf, sizeof(buf), n > 1 ? "TAP TO CHANGE (%d/%d)" : "MORE: EARN TROPHIES (%d/%d)", n, DANCE_COUNT);
+            gfx_text(42, y + 27, buf, 2, n > 1 ? C_CYAN : C_GREY);
+            /* a little preview */
+            stick_pose_t dp;
+            stick_pose_dance(&dp, dance_of(slot), A.t);
+            stick_draw(410, y + 48, 0.42f, &dp, C_YELLOW, C_WHITE);
         }
     } else {
         const int first = (A.troom_page - 1) * 6;

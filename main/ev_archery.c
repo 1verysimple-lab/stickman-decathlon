@@ -284,7 +284,7 @@ static void draw_archer(void)
         p.elb[1] = 2.6f;
     }
     if (A.ph == PH_DONE) {
-        stick_pose_victory(&p, A.t);
+        stick_pose_celebrate(&p, A.t);
     }
     stick_style(stick_player_band(), NULL);
     stick_draw(x, y, s, &p, stick_player_body(), C_WHITE);

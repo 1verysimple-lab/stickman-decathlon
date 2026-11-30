@@ -323,7 +323,7 @@ static void render(void)
         p.lean = 0.3f;
         p.hip[1] = 0.4f;
     } else if (Q.ph == PH_DONE && attempts_best(&Q.att) >= 0.0f) {
-        stick_pose_victory(&p, Q.t);
+        stick_pose_celebrate(&p, Q.t);
     }
     const float ax = sx_of(0.0f);
     const float bob = spinning ? fabsf(sn) * 3.0f * Q.spin : 0.0f;

@@ -59,6 +59,15 @@ void gear_toggle(int slot, gear_id_t g);
 /** Gear bits (1 << gear_id_t) the athlete is wearing (only unlocked ones). */
 uint8_t gear_worn(int slot);
 
+/* victory dances (DANCE_* in stickman.h): CLASSIC always, the rest unlock with trophies */
+extern const char *const g_dance_names[];
+bool dance_unlocked(int slot, int dance);
+int dance_of(int slot);
+/** Next unlocked dance for this athlete (wraps). */
+void dance_next(int slot);
+/** Every trophy as bits (1 << trophy_id_t), for the website. */
+uint32_t trophy_bits(int slot);
+
 /* things only the event knows, counted during one run */
 typedef enum { NOTE_PERFECT_TURN, NOTE_DIVE_COMBO3, NOTE_COUNT } trophy_note_t;
 void trophy_note(trophy_note_t n);

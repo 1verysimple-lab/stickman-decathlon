@@ -3,6 +3,7 @@ Protocol test: behaves exactly like the board (main/online.c).
 Usage: python test_client.py [http://127.0.0.1:8787]
 """
 import hashlib
+import json
 import hmac
 import random
 import time
@@ -76,7 +77,8 @@ st, body = sync(["S 100m 1 BLUES se 12.340\n", "S swim 1 BLUES se 19.840\n", "S 
                  "G 100m 1 BLUES se 12.340 " + GOOD_GHOST + "\n",      # matches the 12.34 -> kept
                  "G swim 1 BLUES se 19.840 0" + "5" * 99 + "\n",       # only 49.5 m of 200 -> refused
                  "G 100m 1 ANNA_B de 12.340 " + GOOD_GHOST + "\n"] +   # no such score -> refused
-                [f"Y {int(time.time()) // 86400} {ev} 1 DAILY se {p}\n" for ev, p in DAILY_TRY])  # only today's counts
+                [f"Y {int(time.time()) // 86400} {ev} 1 DAILY se {p}\n" for ev, p in DAILY_TRY] +  # only today's counts
+                ["A BLUES se 1f 3 1 4\n", "A BAD__TAG xx 1 1 1 1\n"])   # athlete profiles (the 2nd is refused)
 check(st == 200 and body.startswith("OK 3"), f"sync accepted 3 of 6 ({body.splitlines()[0] if body else st})")
 check(f"G W 100m 1 - BLUES se 12.34 {GOOD_GHOST}" in body, "world ghost comes back")
 check(f"G N 100m 1 se BLUES se 12.34 {GOOD_GHOST}" in body, "nation ghost comes back")
@@ -84,7 +86,8 @@ check("G W swim" not in body and "ANNA_B de 12.34" not in body, "bad ghosts are 
 dline = next((l for l in body.splitlines() if l.startswith("D ")), "")
 check(len(dline.split()) == 5 and dline.split()[3] in ("NONE", "TURBO", "MIRROR"), f"daily challenge comes back ({dline})")
 dts = [l for l in body.splitlines() if l.startswith("DT ")]
-check(len(dts) == 1 and "DAILY se" in dts[0], f"only today's daily result counts ({dts})")
+check(dts and all("DAILY se" in d and d.split()[1] == str(dict(DAILY_TRY)[dline.split()[2]]) for d in dts),
+      f"only today's daily result counts ({dts})")   # (a reused local DB may hold earlier runs' rows)
 check("E 100m 1" in body and "W 12.34 BLUES se" in body, "world record comes back")
 check("N se 12.34 BLUES" in body, "nation record comes back")
 check("R se 12.34 BLUES se" in body and "R de 61.2 ANNA_B de" in body, "region records come back")
@@ -98,5 +101,11 @@ check(st == 401, "wrong signature is refused")
 
 st, board = req("GET", "/v1/board")
 check(st == 200 and '"100m"' in board and "BLUES" in board, "website board JSON")
+_b = json.loads(board)
+_prof = [a for a in _b.get("athletes", []) if a.get("tag") == "BLUES" and a.get("cc") == "se" and "trophies" in a]
+check(bool(_prof) and _prof[0].get("trophies") == 31 and _prof[0].get("gear") == 3 and _prof[0].get("streak") == 4,
+      f"athlete profile on the website feed ({_prof[0] if _prof else None})")
+_top = _b["events"]["100m"]["top"]
+check(all("id" in r and "device" not in r for r in _top), "event top lists carry athlete ids, not board ids")
 print(board[:300])
 sys.exit(1 if failed else 0)

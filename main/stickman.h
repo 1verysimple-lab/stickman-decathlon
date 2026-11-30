@@ -76,5 +76,12 @@ void stick_pose_run(stick_pose_t *p, float phase, float speed01);
 void stick_pose_set(stick_pose_t *p);
 /** Arms up celebration; t animates a little bounce. */
 void stick_pose_victory(stick_pose_t *p, float t);
+
+/* Victory dances (trophy unlocks). The player celebrates with their own. */
+enum { DANCE_CLASSIC, DANCE_WINDMILL, DANCE_JACKS, DANCE_ROBOT, DANCE_COUNT };
+void stick_pose_dance(stick_pose_t *p, int dance, float t);
+void stick_player_dance(int dance);
+/** The player's celebration: their chosen dance. */
+void stick_pose_celebrate(stick_pose_t *p, float t);
 /** Linear blend a->b by k (0..1). */
 void stick_pose_mix(stick_pose_t *out, const stick_pose_t *a, const stick_pose_t *b, float k);

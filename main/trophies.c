@@ -8,6 +8,7 @@
 #include "nvs.h"
 #include "players.h"
 #include "trophies.h"
+#include "stickman.h"
 
 static const char *TAG = "trophies";
 
@@ -50,6 +51,7 @@ typedef struct {
     char owner[PLAYER_NAME_LEN + 1];
     uint32_t got;      /* 1 << trophy_id_t */
     uint8_t gear;      /* 1 << gear_id_t the athlete switched on */
+    uint8_t dance;     /* DANCE_* (fits in what was padding: old saves read as 0 = CLASSIC) */
 } rec_t;
 
 static rec_t s_rec[PLAYER_MAX];
@@ -165,6 +167,45 @@ uint8_t gear_worn(int slot)
         }
     }
     return w;
+}
+
+const char *const g_dance_names[DANCE_COUNT] = {"CLASSIC", "WINDMILL", "JUMPING JACKS", "ROBOT"};
+static const int s_dance_unlock[DANCE_COUNT] = {-1, TR_COMBO_KING, TR_PARTY, TR_ALL_ROUNDER};
+
+bool dance_unlocked(int slot, int dance)
+{
+    if (dance < 0 || dance >= DANCE_COUNT) {
+        return false;
+    }
+    return s_dance_unlock[dance] < 0 || trophy_has(slot, (trophy_id_t)s_dance_unlock[dance]);
+}
+
+int dance_of(int slot)
+{
+    const rec_t *r = mine(slot, false);
+    return (r && dance_unlocked(slot, r->dance)) ? r->dance : DANCE_CLASSIC;
+}
+
+void dance_next(int slot)
+{
+    rec_t *r = mine(slot, true);
+    if (!r) {
+        return;
+    }
+    for (int k = 1; k <= DANCE_COUNT; k++) {
+        const int d = (r->dance + k) % DANCE_COUNT;
+        if (dance_unlocked(slot, d)) {
+            r->dance = (uint8_t)d;
+            save();
+            return;
+        }
+    }
+}
+
+uint32_t trophy_bits(int slot)
+{
+    const rec_t *r = mine(slot, false);
+    return r ? r->got : 0;
 }
 
 void trophy_note(trophy_note_t n)

@@ -263,7 +263,7 @@ static void render(void)
         p.elb[1] = 0.1f;
         p.sh[0] = -0.6f;
     } else if (S.ph == PH_DONE && attempts_best(&S.att) >= 0.0f) {
-        stick_pose_victory(&p, S.t);
+        stick_pose_celebrate(&p, S.t);
     } else if (S.ph == PH_READY) {
         p.sh[1] = 2.3f;
         p.elb[1] = 2.6f;

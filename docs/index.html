@@ -60,6 +60,22 @@
       <aside class="nations"><h3>Yesterday</h3><p class="muted small" id="yday-what"></p><ol id="yday"></ol></aside>
     </div>
   </div>
+  <div id="view-athlete" class="view" hidden>
+    <a class="back" href="#board">&larr; Leaderboard</a>
+    <div class="ath-head">
+      <div class="ath-fig" id="ath-fig"></div>
+      <div class="ath-info">
+        <p class="ath-nation" id="ath-nation"></p>
+        <h3 class="ath-name" id="ath-name"></h3>
+        <div class="chips" id="ath-chips"></div>
+        <button class="btn" id="ath-share">Share this athlete</button> <span class="muted small" id="ath-shared"></span>
+      </div>
+    </div>
+    <h3 class="ath-h">Personal bests</h3>
+    <div class="scroll"><table class="board"><thead><tr><th>Event</th><th class="r">Best</th><th class="r">World rank</th></tr></thead><tbody id="ath-bests"></tbody></table></div>
+    <h3 class="ath-h">Trophy shelf</h3>
+    <div class="shelf" id="ath-shelf"></div>
+  </div>
   <div id="view-overview" class="view"><div class="ov-grid" id="ov-grid"><p class="muted">Loading…</p></div></div>
   <div id="view-deca" class="view" hidden>
     <p class="sub">Best full-decathlon total per athlete: all ten events in one go.</p>

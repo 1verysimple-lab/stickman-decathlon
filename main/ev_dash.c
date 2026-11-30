@@ -519,7 +519,11 @@ static void draw_runner(const runner_t *r, bool me)
     } else if (D.ph == PH_SET) {
         stick_pose_set(&p);
     } else if (r->v < 0.6f && (r->fin >= 0.0f || (me && D.me.fin >= 0.0f))) {
-        stick_pose_victory(&p, D.t);
+        if (me) {
+            stick_pose_celebrate(&p, D.t);   /* your own dance; rivals just cheer */
+        } else {
+            stick_pose_victory(&p, D.t);
+        }
     } else {
         stick_pose_run(&p, r->phase, clampf(r->v / D.c->vtop, 0.0f, 1.0f));
     }

@@ -28,7 +28,23 @@ fetch("firmware/version.json").then((r) => r.json())
   .then((v) => { $("fw-version").textContent = `Firmware ${v.version} · ${(v.app_bytes / 1048576).toFixed(1)} MB`; })
   .catch(() => {});
 
-let data = null, view = "overview", current = "100m";
+let data = null, view = "overview", current = "100m", athId = "";
+
+// the board's trophy room, same order as trophies.h (bits in the sync)
+const TROPHIES = [
+  ["SPEEDSTER", "100 m under 12.00 s", 0], ["TRACK STAR", "Cycling under 80 s", 0], ["IRON ARM", "Shot put over 20 m", 0],
+  ["FRISBEE PRO", "Discus over 60 m", 0], ["TORPEDO", "Swim under 50 s", 0], ["HIGH FLYER", "A 25-point dive", 0],
+  ["THOR", "Hammer over 50 m", 0], ["SPEAR MASTER", "Javelin over 55 m", 0], ["ROBIN HOOD", "50 points in archery", 0],
+  ["RIVER RAPID", "Kayak under 40 s", 0], ["FIRST GOLD", "Win a race", 1], ["GHOST BUSTER", "Beat a ghost", 1],
+  ["NATIONAL HERO", "Beat your nation record", 1], ["TOP OF THE WORLD", "Beat the world record", 2],
+  ["FLIP TURNER", "3 perfect turns in a swim", 1], ["COMBO KING", "A 3-trick dive combo", 1],
+  ["DECATHLETE", "Finish a decathlon", 0], ["8000 CLUB", "8000 decathlon points", 1], ["9000 CLUB", "9000 decathlon points", 2],
+  ["ALL-ROUNDER", "A result in all 10 events", 1], ["TURBO CHARGED", "Finish a TURBO daily", 0],
+  ["ON A ROLL", "3-day daily streak", 1], ["IRON WILL", "7-day daily streak", 2], ["PARTY ANIMAL", "Win a hot-seat event", 0],
+];
+const GEAR = ["Shades", "Cape", "Rainbow ribbon", "Gold headband", "Crown"];
+const DANCES = ["Classic", "Windmill", "Jumping jacks", "Robot"];
+const athLink = (id, tag) => (id ? `<a class="ath" href="#athlete=${encodeURIComponent(id)}">${esc(tag)}</a>` : esc(tag));
 const MEDAL = ["🥇", "🥈", "🥉"];
 const nation = (cc) => `${flag(cc)}${esc(NATIONS[cc] || cc)}`;
 const evName = (k) => (EVENTS.find((e) => e[0] === k) || [k, k])[1];
@@ -47,6 +63,94 @@ function worldPlace(ev, a) {
 function rowsOrEmpty(list, cols, render) {
   return list.length ? list.map(render).join("") : `<tr><td colspan="${cols}" class="muted">No records yet. Be the first to sync!</td></tr>`;
 }
+
+/* ---- athlete pages ---- */
+// the stickman in a victory pose, wearing their gear (bits as on the board)
+function figure(gear) {
+  const g = (b) => (gear & (1 << b)) !== 0;
+  const band = g(3) ? "#ffc828" : "#e53935";
+  return `<svg viewBox="0 0 120 150" aria-hidden="true">
+    <defs><linearGradient id="rb" x1="0" x2="1"><stop offset="0" stop-color="#e53935"/><stop offset=".33" stop-color="#ff9a00"/>
+      <stop offset=".66" stop-color="#ffe14a"/><stop offset="1" stop-color="#3cc85a"/></linearGradient></defs>
+    ${g(1) ? `<path d="M56 40 L30 58 L22 118 L60 80 Z" fill="#b9142a"/>` : ""}
+    <g stroke-linecap="round" fill="none">
+      <path d="M60 84 L48 140" stroke="#c9a52e" stroke-width="8"/>
+      <path d="M60 40 L60 84" stroke="#ffd63c" stroke-width="11"/>
+      <path d="M60 46 L42 30 L38 12" stroke="#c9a52e" stroke-width="6"/>
+      <path d="M60 84 L72 140" stroke="#ffd63c" stroke-width="8"/>
+      <path d="M60 46 L80 30 L84 12" stroke="#ffd63c" stroke-width="6"/>
+      <path d="M50 24 C 40 22, 34 32, 22 28" stroke="${g(2) ? "url(#rb)" : band}" stroke-width="4"/>
+    </g>
+    <circle cx="60" cy="24" r="11" fill="#fff"/>
+    <path d="M49 22 L71 21" stroke="${band}" stroke-width="4" stroke-linecap="round"/>
+    ${g(0) ? `<rect x="61" y="24" width="11" height="4" rx="1.5" fill="#111"/>` : ""}
+    ${g(4) ? `<path d="M50 14 L52 5 L56 11 L60 3 L64 11 L68 5 L70 14 Z" fill="#ffc828"/>` : ""}
+  </svg>`;
+}
+
+function showAthlete(id) {
+  const a = (data?.athletes || []).find((x) => x.id === id);
+  if (!a) {
+    $("ath-name").textContent = "Athlete not found";
+    $("ath-nation").textContent = $("ath-chips").innerHTML = $("ath-bests").innerHTML = $("ath-shelf").innerHTML = "";
+    $("ath-fig").innerHTML = "";
+    return;
+  }
+  $("ath-fig").innerHTML = figure(a.gear || 0);
+  $("ath-name").textContent = a.tag;
+  $("ath-nation").innerHTML = `${flag(a.cc)} ${esc(NATIONS[a.cc] || a.cc)}`;
+  const tr = a.trophies || 0;
+  const got = TROPHIES.filter((_, i) => tr & (1 << i)).length;
+  // world ranks from the event top lists
+  const evs = [["deca", "DECATHLON TOTAL"], ...EVENTS.map(([k, n]) => [k, n])];
+  let medals = 0;
+  const rows = evs.filter(([k]) => a.best[k] != null).map(([k, n]) => {
+    const top = data?.events?.[k]?.top || [];
+    const r = top.findIndex((x) => x.id === a.id);
+    if (r >= 0 && r < 3) medals++;
+    const rank = r >= 0 ? `${MEDAL[r] || ""} #${r + 1}` : `<span class="muted">outside top ${top.length}</span>`;
+    return `<tr><td>${n}</td><td class="r">${fmt(k, a.best[k])}</td><td class="r">${rank}</td></tr>`;
+  });
+  $("ath-bests").innerHTML = rows.join("") || `<tr><td colspan="3" class="muted">No synced results yet.</td></tr>`;
+  const worn = GEAR.filter((_, i) => (a.gear || 0) & (1 << i));
+  $("ath-chips").innerHTML = [
+    `<span class="chip">🏆 ${got}/${TROPHIES.length} trophies</span>`,
+    `<span class="chip">🥇 ${medals} world medal${medals === 1 ? "" : "s"}</span>`,
+    a.streak ? `<span class="chip">🔥 ${a.streak}-day streak</span>` : "",
+    a.dance != null ? `<span class="chip">💃 ${DANCES[a.dance] || "Classic"}</span>` : "",
+    ...worn.map((w) => `<span class="chip gear">${w}</span>`),
+  ].join("");
+  $("ath-shelf").innerHTML = a.trophies == null
+    ? `<p class="muted">This athlete's board hasn't synced its trophy room yet (firmware 1.10 or newer).</p>`
+    : TROPHIES.map(([n, how, tier], i) => {
+      const has = (tr & (1 << i)) !== 0;
+      return `<div class="tro ${has ? "t" + tier : "locked"}"><span class="cup">🏆</span><b>${n}</b><span>${how}</span></div>`;
+    }).join("");
+  $("ath-shared").textContent = "";
+  document.title = `${a.tag} · Stickman Decathlon`;
+}
+
+$("ath-share").addEventListener("click", async () => {
+  const a = (data?.athletes || []).find((x) => x.id === athId);
+  const url = location.href;
+  const text = a ? `${a.tag} on the Stickman Decathlon leaderboard` : "Stickman Decathlon";
+  try {
+    if (navigator.share) await navigator.share({ title: text, url });
+    else { await navigator.clipboard.writeText(url); $("ath-shared").textContent = "Link copied!"; }
+  } catch { /* cancelled */ }
+});
+
+function route() {
+  const m = location.hash.match(/^#athlete=(.+)$/);
+  if (m) {
+    athId = decodeURIComponent(m[1]);
+    if (data) { show("athlete"); $("board").scrollIntoView(); }
+  } else if (view === "athlete") {
+    document.title = "Stickman Decathlon";
+    show("athletes");
+  }
+}
+window.addEventListener("hashchange", route);
 
 /* ---- daily challenge ---- */
 const TWIST_TEXT = { NONE: "normal rules", TURBO: "TURBO: everything 20% faster", MIRROR: "MIRROR: left and right swapped" };
@@ -100,7 +204,7 @@ function showOverview() {
 function showDeca() {
   const top = data?.events?.deca?.top || [];
   $("deca-rows").innerHTML = rowsOrEmpty(top, 4, (r, i) =>
-    `<tr><td>${MEDAL[i] || i + 1}</td><td>${esc(r.tag)}</td><td>${nation(r.cc)}</td><td class="r">${fmt("deca", r.perf)}</td></tr>`);
+    `<tr><td>${MEDAL[i] || i + 1}</td><td>${athLink(r.id, r.tag)}</td><td>${nation(r.cc)}</td><td class="r">${fmt("deca", r.perf)}</td></tr>`);
 }
 
 let athSort = "medals";
@@ -120,7 +224,7 @@ function showAthletes() {
   else list.sort((a, b) => better(athSort, a.best[athSort], b.best[athSort]));
   const head = `<thead><tr><th>Athlete</th>${cols.map(([k, n]) =>
     `<th class="r sort${athSort === k ? " on" : ""}" data-sort="${k}">${n}</th>`).join("")}<th class="r sort${athSort === "medals" ? " on" : ""}" data-sort="medals">MEDALS</th></tr></thead>`;
-  const body = list.length ? list.map((a) => `<tr><td class="who">${flag(a.cc)}<b>${esc(a.tag)}</b></td>${cols.map(([k]) => {
+  const body = list.length ? list.map((a) => `<tr><td class="who">${flag(a.cc)}<b>${athLink(a.id, a.tag)}</b></td>${cols.map(([k]) => {
     const v = a.best[k];
     if (v == null) return `<td class="r muted">–</td>`;
     const p = worldPlace(k, a);
@@ -138,7 +242,7 @@ function showEvent(ev) {
   current = ev;
   const e = data?.events?.[ev];
   $("rows").innerHTML = rowsOrEmpty(e?.top || [], 4, (r, i) =>
-    `<tr><td>${MEDAL[i] || i + 1}</td><td>${esc(r.tag)}</td><td>${nation(r.cc)}</td><td class="r">${fmt(ev, r.perf)}</td></tr>`);
+    `<tr><td>${MEDAL[i] || i + 1}</td><td>${athLink(r.id, r.tag)}</td><td>${nation(r.cc)}</td><td class="r">${fmt(ev, r.perf)}</td></tr>`);
   const nations = [...(e?.nations || [])].sort((a, b) => (e.lower ? a.perf - b.perf : b.perf - a.perf));
   $("nations").innerHTML = nations.map((n) =>
     `<li><span>${nation(n.cc)}</span><span>${fmt(ev, n.perf)}</span></li>`).join("");
@@ -147,10 +251,11 @@ function showEvent(ev) {
 function show(v, ev) {
   view = v;
   if (ev) current = ev;
-  for (const id of ["today", "overview", "deca", "athletes", "event"]) $(`view-${id}`).hidden = id !== v;
+  for (const id of ["today", "overview", "deca", "athletes", "event", "athlete"]) $(`view-${id}`).hidden = id !== v;
   for (const b of $("tabs").children) b.setAttribute("aria-selected", b.dataset.view === v);
   for (const b of $("ev-tabs").children) b.setAttribute("aria-selected", v === "event" && b.dataset.ev === current);
-  if (v === "today") showToday();
+  if (v === "athlete") showAthlete(athId);
+  else if (v === "today") showToday();
   else if (v === "overview") showOverview();
   else if (v === "deca") showDeca();
   else if (v === "athletes") showAthletes();
@@ -176,6 +281,7 @@ if (!api) {
     data = d;
     resetAt = Date.now() + (d.daily?.resets_in || 0) * 1000;
     showBanner();
+    route();
     const n = (d.athletes || []).length;
     const when = new Date(d.updated * 1000).toLocaleString();
     $("board-note").textContent = `Live from every Mosaico that has synced · ${n} athlete${n === 1 ? "" : "s"} · updated ${when}`;

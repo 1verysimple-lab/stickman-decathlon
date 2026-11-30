@@ -121,7 +121,7 @@ function fields(body) {
     const sp = line.indexOf(" ");
     if (sp > 0) {
       const k = line.slice(0, sp);
-      if (k === "S" || k === "G" || k === "Y") (out[k] ||= []).push(line.slice(sp + 1));
+      if (k === "S" || k === "G" || k === "Y" || k === "A") (out[k] ||= []).push(line.slice(sp + 1));
       else out[k] = line.slice(sp + 1).trim();
     }
   }
@@ -222,6 +222,20 @@ async function sync(req, env) {
     ).bind(id, tag, ev, rules, fin, data, now()).run();
   }
 
+  // ---- athlete profiles: trophy shelf, gear, dance, daily streak ----
+  for (const line of (f.A || []).slice(0, 8)) {
+    const [tagRaw, cc, trS, gearS, danceS, streakS] = line.trim().split(/\s+/);
+    const tag = cleanTag(tagRaw || "");
+    const tr = parseInt(trS, 16), gear = parseInt(gearS, 10), dance = parseInt(danceS, 10), streak = parseInt(streakS, 10);
+    if (!tag || !REGION_OF[cc] || !(tr >= 0 && tr < 2 ** 24) || !(gear >= 0 && gear < 64) ||
+        !(dance >= 0 && dance < 8) || !(streak >= 0 && streak < 100000)) continue;
+    await env.DB.prepare(
+      `INSERT INTO athletes (device, tag, cc, trophies, gear, dance, streak, at) VALUES (?,?,?,?,?,?,?,?)
+       ON CONFLICT (device, tag) DO UPDATE SET cc = excluded.cc, trophies = excluded.trophies, gear = excluded.gear,
+         dance = excluded.dance, streak = excluded.streak, at = excluded.at`
+    ).bind(id, tag, cc, tr, gear, dance, streak, now()).run();
+  }
+
   // ---- daily challenge results: today's (or yesterday's, if synced late) best per athlete ----
   for (const line of (f.Y || []).slice(0, 16)) {
     const [dayS, ev, rulesS, tagRaw, cc, perfS] = line.trim().split(/\s+/);
@@ -289,7 +303,7 @@ async function board(req, env, ctx) {
   for (const { ev, rules } of latest.results) {
     const meta = EVENTS[ev] || [true, 0, 0, ""];
     const top = await env.DB.prepare(
-      "SELECT tag, cc, perf, at FROM scores WHERE ev = ? AND rules = ? ORDER BY sk LIMIT 20").bind(ev, rules).all();
+      "SELECT device, tag, cc, perf, at FROM scores WHERE ev = ? AND rules = ? ORDER BY sk LIMIT 20").bind(ev, rules).all();
     const nations = await env.DB.prepare(
       `SELECT cc, tag, perf FROM (SELECT cc, tag, perf, ROW_NUMBER() OVER (PARTITION BY cc ORDER BY sk) AS rn
          FROM scores WHERE ev = ? AND rules = ?) WHERE rn = 1`).bind(ev, rules).all();
@@ -308,6 +322,23 @@ async function board(req, env, ctx) {
     const a = (byKey[k] ||= { id: k.replace("|", "-"), tag: r.tag, cc: r.cc, at: 0, best: {} });
     a.best[r.ev] = r.perf;
     if (r.at > a.at) { a.at = r.at; a.cc = r.cc; }
+  }
+  const meta = await env.DB.prepare("SELECT device, tag, cc, trophies, gear, dance, streak, at FROM athletes LIMIT 2000").all();
+  for (const m of meta.results) {
+    short[m.device] ||= hex(await sha256(`${env.SALT || "sd"}|ath|${m.device}`)).slice(0, 10);
+    const k = `${short[m.device]}|${m.tag}`;
+    const a = (byKey[k] ||= { id: k.replace("|", "-"), tag: m.tag, cc: m.cc, at: m.at, best: {} });
+    Object.assign(a, { trophies: m.trophies, gear: m.gear, dance: m.dance, streak: m.streak });
+  }
+  // event top lists link to athlete pages
+  for (const e of Object.values(events)) {
+    for (const r of e.top) {
+      if (r.device) {
+        short[r.device] ||= hex(await sha256(`${env.SALT || "sd"}|ath|${r.device}`)).slice(0, 10);
+        r.id = `${short[r.device]}-${r.tag}`;
+        delete r.device;
+      }
+    }
   }
   const athletes = Object.values(byKey);
   const dailyOf = async (day, n) => {

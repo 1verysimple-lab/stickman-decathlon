@@ -26,7 +26,8 @@ static struct {
     const stick_ribbon_t *ribbon;
     uint16_t player_body, player_band;
     uint8_t player_gear;
-} s_st = {0, NULL, RGB(255, 214, 60), 0, 0};
+    uint8_t player_dance;
+} s_st = {0, NULL, RGB(255, 214, 60), 0, 0, 0};
 
 static inline void limb_end(float x, float y, float ang, float len, float *ox, float *oy)
 {
@@ -364,6 +365,66 @@ void stick_pose_victory(stick_pose_t *p, float t)
     p->elb[0] = p->elb[1] = 0.25f;
     p->hip_dy = -4.0f * fabsf(sinf(t * 4.5f));
     p->head = -0.25f;    /* looking up at the crowd */
+}
+
+void stick_pose_dance(stick_pose_t *p, int dance, float t)
+{
+    switch (dance) {
+    case DANCE_WINDMILL: {
+        /* both arms whirl round, a little bounce */
+        stick_pose_stand(p);
+        const float a = t * 7.0f;
+        p->sh[0] = a;
+        p->sh[1] = a + 3.14159f;
+        p->elb[0] = p->elb[1] = 0.15f;
+        p->hip_dy = -3.0f * fabsf(sinf(t * 7.0f));
+        p->lean = 0.1f * sinf(t * 3.5f);
+        p->head = -0.2f;
+        break;
+    }
+    case DANCE_JACKS: {
+        /* jumping jacks: arms up and legs out, then down and together */
+        stick_pose_stand(p);
+        const float k = 0.5f + 0.5f * sinf(t * 8.0f);   /* 0 = together, 1 = out */
+        p->sh[0] = 0.2f + 2.7f * k;
+        p->sh[1] = -0.2f + 2.9f * k;
+        p->elb[0] = p->elb[1] = 0.1f;
+        p->hip[0] = -0.45f * k;
+        p->hip[1] = 0.45f * k;
+        p->knee[0] = p->knee[1] = 0.1f;
+        p->hip_dy = -9.0f * k;
+        break;
+    }
+    case DANCE_ROBOT: {
+        /* stiff steps: arms snap between four positions, head ticks */
+        stick_pose_stand(p);
+        static const float arm[4][4] = {
+            {1.57f, -1.57f, 0.0f, 1.57f}, {1.57f, 1.57f, -1.57f, 0.0f},
+            {0.0f, 1.57f, 1.57f, -1.57f}, {-1.57f, 0.0f, 1.57f, 1.57f},
+        };
+        const int k = (int)(t * 4.0f) & 3;
+        p->sh[0] = arm[k][0];
+        p->elb[0] = arm[k][1] < 0.0f ? 0.0f : arm[k][1];
+        p->sh[1] = arm[k][2];
+        p->elb[1] = arm[k][3] < 0.0f ? 0.0f : arm[k][3];
+        p->head = (k & 1) ? 0.25f : -0.25f;
+        p->hip_dy = (k & 1) ? 2.0f : 0.0f;
+        break;
+    }
+    default:
+        stick_pose_victory(p, t);
+        break;
+    }
+}
+
+void stick_player_dance(int dance)
+{
+    s_st.player_dance = (uint8_t)(dance >= 0 && dance < DANCE_COUNT ? dance : 0);
+}
+
+void stick_pose_celebrate(stick_pose_t *p, float t)
+{
+    stick_pose_dance(p, s_st.player_dance, t);
 }
 
 void stick_pose_mix(stick_pose_t *o, const stick_pose_t *a, const stick_pose_t *b, float k)

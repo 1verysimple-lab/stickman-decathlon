@@ -6,6 +6,10 @@ Ten motion-controlled stickman events for the Espressif **ESP-Mosaico (ESP32-S31
 
 **Play it:** https://1verysimple-lab.github.io/stickman-decathlon/ (flash it from Chrome or Edge).
 
+**Athlete pages:** every name on the online leaderboard links to that athlete's page: bests with world ranks, medals, daily streak, the trophy shelf and a stickman wearing their gear. Boards upload it with each sync.
+
+**Victory dances:** Classic, Windmill, Jumping Jacks and Robot, unlocked with trophies and picked on the GEAR page; only your own athlete dances.
+
 **Trophy room:** 24 trophies per athlete (a milestone in every event, plus specials like Ghost Buster, Top of the World, Combo King and the 8000/9000 decathlon clubs). Some unlock gear your stickman wears: shades, a cape, a rainbow ribbon, a gold headband and a crown.
 
 **Daily challenge:** one event a day (UTC) for everyone, sometimes with a twist: TURBO (the whole event runs 20% faster) or MIRROR (left and right swapped, on the steering events). Three tries per athlete, the best counts, a daily world leaderboard on the site, and a streak for days in a row. The board learns the challenge at a sync and uploads its best at the next one.

@@ -324,7 +324,7 @@ static void draw_athlete(void)
             p.lean = 0.35f;
         }
         if (J.ph == PH_DONE && attempts_best(&J.att) >= 0.0f) {
-            stick_pose_victory(&p, J.t);
+            stick_pose_celebrate(&p, J.t);
         }
     }
     if (holding) {
