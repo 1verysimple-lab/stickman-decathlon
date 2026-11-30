@@ -44,6 +44,9 @@ static const char *TAG = "board";
 
 static int s_rev;
 static esp_lcd_panel_handle_t s_panel;
+static esp_lcd_panel_io_handle_t s_lcd_io;      /* for brightness changes */
+static i2c_master_dev_handle_t s_gauge;         /* BQ27220 fuel gauge (0x55), NULL if absent */
+#define GAUGE_ADDR 0x55
 static bmi270_handle_t s_imu;
 static esp_timer_handle_t s_motor_timer;
 
@@ -198,6 +201,7 @@ static esp_err_t lcd_init(int sclk, int rst)
     esp_lcd_panel_io_spi_config_t io_cfg = CO5300_PANEL_IO_QSPI_CONFIG(PIN_LCD_CS, NULL, NULL);
     io_cfg.pclk_hz = 40 * 1000 * 1000;
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)SPI2_HOST, &io_cfg, &io), TAG, "panel IO failed");
+    s_lcd_io = io;
 
     const co5300_vendor_config_t vendor = {
         .init_cmds = s_lcd_init,
@@ -458,6 +462,19 @@ esp_err_t board_init(void)
         ESP_LOGE(TAG, "touch init failed — menus still work with the buttons");
     }
 
+    /* the battery's fuel gauge shares the on-board bus */
+    if (bus && i2c_master_probe(bus, GAUGE_ADDR, 50) == ESP_OK) {
+        const i2c_device_config_t gc = {
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+            .device_address = GAUGE_ADDR,
+            .scl_speed_hz = 100000,
+        };
+        if (i2c_master_bus_add_device(bus, &gc, &s_gauge) != ESP_OK) {
+            s_gauge = NULL;
+        }
+    }
+    ESP_LOGI(TAG, "fuel gauge %s", s_gauge ? "found" : "not found");
+
     motor_init();
 
     const gpio_config_t btn = {
@@ -472,6 +489,70 @@ esp_err_t board_init(void)
 int board_revision(void)
 {
     return s_rev;
+}
+
+/* ---------- battery (BQ27220) and screen brightness ---------- */
+
+static bool gauge_word(uint8_t cmd, uint16_t *out)
+{
+    uint8_t b[2];
+    if (!s_gauge || i2c_master_transmit_receive(s_gauge, &cmd, 1, b, 2, 30) != ESP_OK) {
+        return false;
+    }
+    *out = (uint16_t)(b[0] | (b[1] << 8));
+    return true;
+}
+
+/* Charge from voltage: the gauge's own percentage assumes a far bigger battery
+ * than the Mosaico's 65 mAh cell (it read 1% at 3.87 V), but its voltage and
+ * current are measured directly. Typical Li-ion resting curve. */
+static int pct_from_mv(float mv)
+{
+    static const struct { float mv; int pct; } curve[] = {
+        {3300, 0}, {3600, 5}, {3690, 10}, {3730, 20}, {3760, 30}, {3790, 40},
+        {3820, 50}, {3860, 60}, {3920, 70}, {4000, 80}, {4100, 90}, {4180, 100},
+    };
+    const int n = sizeof(curve) / sizeof(curve[0]);
+    if (mv <= curve[0].mv) {
+        return 0;
+    }
+    for (int i = 1; i < n; i++) {
+        if (mv < curve[i].mv) {
+            const float k = (mv - curve[i - 1].mv) / (curve[i].mv - curve[i - 1].mv);
+            return curve[i - 1].pct + (int)(k * (curve[i].pct - curve[i - 1].pct) + 0.5f);
+        }
+    }
+    return 100;
+}
+
+bool board_battery_read(board_batt_t *b)
+{
+    static float rest_mv;   /* smoothed resting voltage */
+    uint16_t mv, cur;
+    if (!gauge_word(0x08, &mv) || !gauge_word(0x0C, &cur)) {
+        return false;
+    }
+    if (mv < 2500 || mv > 4600) {
+        return false;      /* not a real Li-ion reading */
+    }
+    b->mv = mv;
+    b->ma = (int16_t)cur;  /* + = charging, - = draining */
+    b->charging = b->ma > 5;
+    /* charging lifts the voltage and drawing current sags it: take out ~0.6 ohm of cell resistance */
+    const float rest = mv - b->ma * 0.6f;
+    rest_mv = rest_mv > 0.0f ? rest_mv + (rest - rest_mv) * 0.3f : rest;
+    b->pct = pct_from_mv(rest_mv);
+    return true;
+}
+
+void board_set_brightness(uint8_t level)
+{
+    if (!s_lcd_io) {
+        return;
+    }
+    /* CO5300 over QSPI: write opcode 0x02, command in bits 8..15 */
+    const int cmd = (0x02 << 24) | (0x51 << 8);
+    esp_lcd_panel_io_tx_param(s_lcd_io, cmd, &level, 1);
 }
 
 void board_lcd_draw(int y0, int y1, const void *pixels)

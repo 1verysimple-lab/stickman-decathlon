@@ -37,6 +37,7 @@
 #include "rewind.h"
 #include "online.h"
 #include "ghost.h"
+#include "nvs.h"
 
 static const char *TAG = "app";
 
@@ -104,6 +105,10 @@ static struct {
     float tilt0, tilt_rep;   /* carousel tilt baseline, repeat timer */
     int confirm_del;         /* athlete slot waiting for a second tap, -1 none */
     float chip_flash;        /* menu chip glow after a quick switch */
+    board_batt_t batt;       /* last fuel-gauge reading */
+    bool batt_ok;            /* there is a gauge and it answered */
+    float batt_t;            /* time to the next reading */
+    int bright;              /* screen brightness step: 0 high, 1 medium, 2 low */
     int chip_dir;            /* which arrow was tapped: -1 / +1 */
     opp_mode_t opp;          /* who to race: my PB / nation / region / world record */
     char wifi_ssid[33];      /* network picked in the list */
@@ -190,6 +195,62 @@ static void cycle_athlete(int dir)
             }
             return;
         }
+    }
+}
+
+/* ---------- battery + screen brightness ---------- */
+
+static const uint8_t s_bright_lv[3] = {255, 150, 70};
+static const char *const s_bright_name[3] = {"SCREEN HIGH", "SCREEN MEDIUM", "SCREEN LOW"};
+
+static void bright_apply(bool save)
+{
+    board_set_brightness(s_bright_lv[A.bright]);
+    nvs_handle_t h;
+    if (save && nvs_open("deca", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, "bright", (uint8_t)A.bright);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+static void bright_load(void)
+{
+    uint8_t b = 0;
+    nvs_handle_t h;
+    if (nvs_open("deca", NVS_READONLY, &h) == ESP_OK) {
+        nvs_get_u8(h, "bright", &b);
+        nvs_close(h);
+    }
+    A.bright = b < 3 ? b : 0;
+    bright_apply(false);
+}
+
+static uint16_t batt_colour(void)
+{
+    return A.batt.charging ? C_CYAN : A.batt.pct < 15 ? C_RED : A.batt.pct < 35 ? C_ORANGE : C_GREEN;
+}
+
+/* small battery: outline, fill to the charge, a bolt while charging */
+static void batt_icon(int x, int y, bool with_pct)
+{
+    if (!A.batt_ok) {
+        return;
+    }
+    const uint16_t c = batt_colour();
+    gfx_fill_rect(x, y, 34, 16, C_WHITE);
+    gfx_fill_rect(x + 2, y + 2, 30, 12, C_DARK);
+    gfx_fill_rect(x + 34, y + 5, 3, 6, C_WHITE);
+    gfx_fill_rect(x + 3, y + 3, (28 * A.batt.pct + 50) / 100, 10, c);
+    if (A.batt.charging) {
+        const float xs[4] = {x + 19.0f, x + 12.0f, x + 17.0f, x + 15.0f};
+        const float ys[4] = {y + 1.0f, y + 9.0f, y + 8.0f, y + 15.0f};
+        gfx_fill_quad(xs, ys, C_WHITE);
+    }
+    if (with_pct) {
+        char buf[8];
+        snprintf(buf, sizeof(buf), "%d%%", A.batt.pct);
+        gfx_text(x - 6 - gfx_text_width(buf, 2), y + 1, buf, 2, c);
     }
 }
 
@@ -611,6 +672,15 @@ static void kb_type(char *buf, int max, char ch)
 static void update(float dt)
 {
     A.t += dt;
+    A.batt_t -= dt;
+    if (A.batt_t <= 0.0f) {
+        A.batt_t = 5.0f;
+        A.batt_ok = board_battery_read(&A.batt);
+        if (A.batt_ok) {
+            ESP_LOGI(TAG, "battery %d%% %d mV %d mA%s", A.batt.pct, A.batt.mv, A.batt.ma,
+                     A.batt.charging ? " (charging)" : "");
+        }
+    }
     A.jog_ph += dt * 9.0f;
     A.jog_x += dt * 60.0f;
     if (A.jog_x > LCD_W + 40) {
@@ -1010,6 +1080,10 @@ static void update(float dt)
             click();
             online_ack();
             go(SC_ONLINE);
+        } else if (hit((rect_t){56, 288, 220, 48})) {
+            click();
+            A.bright = (A.bright + 1) % 3;
+            bright_apply(true);
         } else if (hit((rect_t){170, 404, 140, 48}) || A.in.btn_boot) {
             click();
             go(SC_MENU);
@@ -1532,8 +1606,17 @@ static void render_settings(void)
     } else {
         button((rect_t){120, 196, 240, 52}, "ONLINE", false, C_CYAN);
     }
-    gfx_text_c(240, 276, "RACES HAVE GHOSTS: PICK MY PB, NATION,", 1, C_GREY);
-    gfx_text_c(240, 290, "REGION OR WORLD BEFORE THE START", 1, C_GREY);
+    gfx_text(56, 268, "BATTERY", 2, C_GREY);
+    button((rect_t){56, 288, 220, 48}, s_bright_name[A.bright], A.bright > 0, C_GREEN);
+    if (A.batt_ok) {
+        batt_icon(296, 292, false);
+        snprintf(buf, sizeof(buf), "%d%%", A.batt.pct);
+        gfx_text(340, 292, buf, 2, batt_colour());
+        snprintf(buf, sizeof(buf), "%.2f V %s", A.batt.mv / 1000.0f, A.batt.charging ? "CHARGING" : "");
+        gfx_text(296, 316, buf, 1, C_GREY);
+    } else {
+        gfx_text(296, 304, "NO GAUGE", 1, C_GREY);
+    }
     gfx_text_c(240, 346, "ANTHEM MELODIES: NATIONAL ANTHEMS OF", 1, C_GREY);
     gfx_text_c(240, 360, "THE WORLD BY MAICARONS - CC BY 4.0", 1, C_GREY);
     snprintf(buf, sizeof(buf), "FIRMWARE %s", esp_app_get_description()->version);
@@ -1836,6 +1919,11 @@ static void render(void)
     if (A.touching && A.sc != SC_PLAY && A.sc != SC_REPLAY) {
         gfx_ring_alpha((float)A.in.tx, (float)A.in.ty, 20.0f, 3.0f, C_WHITE, 200);
     }
+    if (A.sc == SC_MENU) {
+        batt_icon(LCD_W - 50, 8, true);
+    } else if (A.batt_ok && !A.batt.charging && A.batt.pct < 10 && ((int)(A.t * 2.0f) & 1) == 0) {
+        batt_icon(LCD_W / 2 - 17, 4, false);   /* running low: blink on every screen */
+    }
 }
 
 /* ---------- main loop ---------- */
@@ -1866,6 +1954,7 @@ void app_run(void)
     players_init();
     online_init();
     ghost_init();
+    bright_load();
     go(SC_MENU);
     if (!player_active()) {
         open_editor(0);   /* first boot: sign up an athlete */

@@ -70,4 +70,16 @@ bool board_touch_ok(void);
 
 /** Turn all vibration on/off. */
 void board_haptics_enable(bool on);
+
+/* battery (fuel gauge) */
+typedef struct {
+    int pct;          /* state of charge, 0..100 */
+    int mv;           /* battery voltage */
+    int ma;           /* current: + charging, - draining */
+    bool charging;
+} board_batt_t;
+/** Read the fuel gauge. False if there's none (or it gave nonsense). */
+bool board_battery_read(board_batt_t *b);
+/** Screen brightness 0..255 (the AMOLED is the biggest power user). */
+void board_set_brightness(uint8_t level);
 bool board_haptics_enabled(void);

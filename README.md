@@ -8,6 +8,8 @@ Ten motion-controlled stickman events for the Espressif **ESP-Mosaico (ESP32-S31
 
 **Ghost racing:** the four races (100 m, cycling, swim, kayak) record every run. Your best becomes your ghost, and one rival replays it exactly, drawn see-through. Pick MY PB, NATION, REGION or WORLD before the start: syncs upload your PB ghosts and bring back the record holders' runs.
 
+**Battery:** the start screen shows the charge (from the board's fuel gauge). Settings has SCREEN HIGH / MEDIUM / LOW: the AMOLED is the biggest power user, and the Mosaico's cell is only 65 mAh.
+
 **Updates over Wi-Fi:** every sync also checks the website for newer firmware. If there is some, *Settings → Online* offers it. The board downloads it into the spare app slot, checks it, and restarts into it. Records, athletes and Wi-Fi are kept. If a new version ever fails to start, the board goes back to the previous one.
 
 | # | Event | Control |
