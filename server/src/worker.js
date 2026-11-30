@@ -32,6 +32,7 @@ const EVENTS = {
   "javelin": [false,  0.5, 110, "M"],
   "archery": [false,  0.0,  60, "PTS"],
   "kayak":   [true,  25.0, 300, "S"],
+  "deca":    [false,  1.0, 14000, "PTS"],   // full decathlon total (sum of the 10 events)
 };
 
 const REGIONS = {
@@ -170,7 +171,8 @@ async function sync(req, env) {
   // ---- records back: newest rules per event, world top 3, nation + region bests ----
   const ccs = [...new Set((f.C || "").split(/\s+/).filter((c) => REGION_OF[c]))].slice(0, 8);
   const regions = [...new Set(ccs.map((c) => REGION_OF[c]))];
-  const latest = await env.DB.prepare("SELECT ev, MAX(rules) AS rules FROM scores GROUP BY ev").all();
+  // the board caches the 10 events only; decathlon totals are for the website
+  const latest = await env.DB.prepare("SELECT ev, MAX(rules) AS rules FROM scores WHERE ev != 'deca' GROUP BY ev").all();
   let out = `OK ${accepted}\n`;
   for (const { ev, rules } of latest.results) {
     out += `E ${ev} ${rules}\n`;
@@ -207,7 +209,22 @@ async function board(req, env, ctx) {
          FROM scores WHERE ev = ? AND rules = ?) WHERE rn = 1`).bind(ev, rules).all();
     events[ev] = { rules, lower: meta[0], unit: meta[3], top: top.results, nations: nations.results };
   }
-  const res = new Response(JSON.stringify({ updated: now(), events }), {
+  // every athlete's best in every event (current rules), for the site's all-round table.
+  // Athletes are told apart by board + tag; the board id itself is never published.
+  const all = await env.DB.prepare(
+    `SELECT s.device, s.tag, s.cc, s.ev, s.perf, s.at FROM scores s
+       JOIN (SELECT ev, MAX(rules) AS r FROM scores GROUP BY ev) l ON s.ev = l.ev AND s.rules = l.r
+     LIMIT 5000`).all();
+  const short = {}, byKey = {};
+  for (const r of all.results) {
+    short[r.device] ||= hex(await sha256(`${env.SALT || "sd"}|ath|${r.device}`)).slice(0, 10);
+    const k = `${short[r.device]}|${r.tag}`;
+    const a = (byKey[k] ||= { id: k.replace("|", "-"), tag: r.tag, cc: r.cc, at: 0, best: {} });
+    a.best[r.ev] = r.perf;
+    if (r.at > a.at) { a.at = r.at; a.cc = r.cc; }
+  }
+  const athletes = Object.values(byKey);
+  const res = new Response(JSON.stringify({ updated: now(), events, athletes }), {
     headers: { "content-type": "application/json", "cache-control": "public, max-age=60", ...CORS },
   });
   ctx.waitUntil(cache.put(req, res.clone()));

@@ -35,6 +35,7 @@ static const char *TAG = "online";
 #define HTTP_TIMEOUT_MS    10000
 #define RESP_MAX           6144
 #define POW_BITS           18
+#define DECA_RULES         1       /* decathlon totals ("deca"): bump if the points tables change */
 #define TASK_STACK         16384   /* internal RAM: the task writes NVS; TLS handshake + PSA need room */
 
 /* ---------- cache layout (lb partition) ---------- */
@@ -240,9 +241,14 @@ void online_set_wifi(const char *ssid, const char *pass)
 
 /* ---------- Wi-Fi bring-up / tear-down ---------- */
 
+static volatile bool s_stopping;
+
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        if (s_stopping) {
+            return;   /* our own switch-off, not a failure */
+        }
         const wifi_event_sta_disconnected_t *d = data;
         O.disc_reason = d ? d->reason : 0;
         ESP_LOGW(TAG, "wifi disconnected, reason %u (try %d)", O.disc_reason, O.retries);
@@ -256,47 +262,44 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     }
 }
 
+/* The driver + netif are set up once and then kept: only the radio goes on and off.
+ * (Tearing them down and rebuilding them for every sync made the 2nd sync fail.) */
 static bool wifi_up(void)
 {
-    static bool once;
-    if (!once) {
-        esp_netif_init();
-        esp_event_loop_create_default();
-        once = true;
-    }
+    static bool ready;
     ESP_LOGI(TAG, "wifi on: internal free %u, psram free %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
-    O.netif = esp_netif_create_default_wifi_sta();
-    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-    if (esp_wifi_init(&cfg) != ESP_OK) {
-        esp_netif_destroy_default_wifi(O.netif);
-        O.netif = NULL;
-        return false;
+    if (!ready) {
+        esp_netif_init();
+        esp_event_loop_create_default();
+        O.netif = esp_netif_create_default_wifi_sta();
+        wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+        const esp_err_t e = esp_wifi_init(&cfg);
+        if (e != ESP_OK) {
+            ESP_LOGE(TAG, "esp_wifi_init: %s", esp_err_to_name(e));
+            snprintf(O.detail, sizeof(O.detail), "%.40s", esp_err_to_name(e));
+            return false;
+        }
+        esp_wifi_set_storage(WIFI_STORAGE_RAM);
+        esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL, &O.h_wifi);
+        esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL, &O.h_ip);
+        esp_wifi_set_mode(WIFI_MODE_STA);
+        ready = true;
     }
-    esp_wifi_set_storage(WIFI_STORAGE_RAM);
-    esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL, &O.h_wifi);
-    esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL, &O.h_ip);
-    esp_wifi_set_mode(WIFI_MODE_STA);
-    return esp_wifi_start() == ESP_OK;
+    s_stopping = false;
+    const esp_err_t e = esp_wifi_start();
+    if (e != ESP_OK) {
+        ESP_LOGE(TAG, "esp_wifi_start: %s", esp_err_to_name(e));
+        snprintf(O.detail, sizeof(O.detail), "%.40s", esp_err_to_name(e));
+    }
+    return e == ESP_OK;
 }
 
 static void wifi_down(void)
 {
+    s_stopping = true;   /* the disconnect below must not trigger a reconnect */
     esp_wifi_disconnect();
     esp_wifi_stop();
-    if (O.h_wifi) {
-        esp_event_handler_instance_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, O.h_wifi);
-        O.h_wifi = NULL;
-    }
-    if (O.h_ip) {
-        esp_event_handler_instance_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, O.h_ip);
-        O.h_ip = NULL;
-    }
-    esp_wifi_deinit();
-    if (O.netif) {
-        esp_netif_destroy_default_wifi(O.netif);
-        O.netif = NULL;
-    }
     ESP_LOGI(TAG, "wifi off: internal free %u, psram free %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 }
@@ -589,6 +592,29 @@ static bool do_sync(void)
             }
             len += snprintf(body + len, 4096 - len, "S %s %d %s %s %.3f\n", d->key, d->rules, tag,
                             g_countries[e->country].code, e->perf);
+        }
+    }
+    /* full decathlon totals: each athlete's best total (points) */
+    {
+        const score_table_t *t = scores_get(EV_COUNT);
+        for (int i = 0; i < t->n && len < 3900; i++) {
+            const score_entry_t *e = &t->e[i];
+            bool dup = false;
+            for (int j = 0; j < i; j++) {
+                dup |= !strcmp(t->e[j].name, e->name) && t->e[j].country == e->country;
+            }
+            if (dup || e->country >= g_country_count || e->pts <= 0) {
+                continue;
+            }
+            char tag[SCORE_NAME_LEN];
+            snprintf(tag, sizeof(tag), "%s", e->name);
+            for (char *p = tag; *p; p++) {
+                if (*p == ' ') {
+                    *p = '_';
+                }
+            }
+            len += snprintf(body + len, 4096 - len, "S deca %d %s %s %ld\n", DECA_RULES, tag,
+                            g_countries[e->country].code, (long)e->pts);
         }
     }
     uint8_t key[32], mac[32];

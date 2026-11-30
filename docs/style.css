@@ -56,6 +56,32 @@ nav { display: flex; justify-content: space-between; align-items: center; paddin
 .nations ol { list-style: none; margin: 0; padding: 0; }
 .nations li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
 .fi { margin-right: 8px; border-radius: 2px; }
+.ev-tabs button { font-size: 8px; padding: 7px 8px; background: transparent; }
+.scroll { overflow-x: auto; border-radius: 8px; }
+.view .sub { margin: 0 0 12px; }
+
+/* overview: every record at a glance */
+.ov-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.ov-card { text-align: left; font: inherit; color: inherit; cursor: pointer; background: var(--panel); border: 1px solid var(--line);
+  border-top: 4px solid var(--cyan); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 6px; }
+.ov-card:hover, .ov-card:focus-visible { border-color: var(--gold); outline: none; transform: translateY(-2px); transition: transform .12s; }
+.ov-card.deca { border-top-color: var(--gold); background: linear-gradient(160deg, #2a2a12, var(--panel) 60%); }
+.ov-card .n { font-family: "Press Start 2P", monospace; font-size: 9px; color: var(--muted); }
+.ov-card h3 { font-size: 15px; margin: 0; }
+.ov-rec { display: flex; flex-direction: column; }
+.ov-mark { font-family: "Press Start 2P", monospace; font-size: 16px; color: var(--gold); margin: 4px 0; }
+.ov-card ol { list-style: none; margin: 4px 0 0; padding: 0; font-size: 14px; }
+.ov-card li { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; border-top: 1px solid var(--line); color: #d5ddf5; }
+
+/* all-round table */
+.board.wide { min-width: 980px; font-size: 14px; }
+.board.wide th, .board.wide td { padding: 8px 9px; white-space: nowrap; }
+.board.wide tr:first-child td { color: inherit; font-weight: 400; }
+.board.wide .who { position: sticky; left: 0; background: var(--panel); }
+.board.wide tr td.gold { color: var(--gold); font-weight: 800; }
+.board th.sort { cursor: pointer; user-select: none; font-size: 11px; }
+.board th.sort:hover, .board th.sort.on { color: var(--gold); }
+.board th.sort.on::after { content: " ▾"; }
 
 /* install */
 .install { display: grid; grid-template-columns: 1.3fr 1fr; gap: 20px; }

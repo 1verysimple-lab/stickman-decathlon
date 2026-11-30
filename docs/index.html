@@ -48,12 +48,24 @@
 </section>
 
 <section id="board">
-  <h2>World records</h2>
+  <h2>Leaderboard</h2>
   <p class="sub" id="board-note">Records from every Mosaico that has synced. The board only turns Wi-Fi on when its owner taps SYNC.</p>
-  <div class="tabs" id="tabs"></div>
-  <div class="board-wrap">
-    <table class="board"><thead><tr><th>#</th><th>Athlete</th><th>Nation</th><th class="r">Result</th></tr></thead><tbody id="rows"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody></table>
-    <aside class="nations"><h3>Best per nation</h3><ol id="nations"></ol></aside>
+  <div class="tabs" id="tabs" role="tablist"></div>
+  <div class="tabs ev-tabs" id="ev-tabs" role="tablist"></div>
+  <div id="view-overview" class="view"><div class="ov-grid" id="ov-grid"><p class="muted">Loading…</p></div></div>
+  <div id="view-deca" class="view" hidden>
+    <p class="sub">Best full-decathlon total per athlete: all ten events in one go.</p>
+    <div class="scroll"><table class="board"><thead><tr><th>#</th><th>Athlete</th><th>Nation</th><th class="r">Points</th></tr></thead><tbody id="deca-rows"></tbody></table></div>
+  </div>
+  <div id="view-athletes" class="view" hidden>
+    <p class="sub">Every athlete's best in every event. 🥇🥈🥉 = world top 3. Tap a column to sort by it.</p>
+    <div class="scroll"><table class="board wide" id="ath-table"></table></div>
+  </div>
+  <div id="view-event" class="view" hidden>
+    <div class="board-wrap">
+      <div class="scroll"><table class="board"><thead><tr><th>#</th><th>Athlete</th><th>Nation</th><th class="r">Result</th></tr></thead><tbody id="rows"></tbody></table></div>
+      <aside class="nations"><h3>Best per nation</h3><ol id="nations"></ol></aside>
+    </div>
   </div>
 </section>
 

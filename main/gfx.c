@@ -491,18 +491,27 @@ int gfx_text_width(const char *s, int scale)
 
 void gfx_text(int x, int y, const char *s, int scale, uint16_t c)
 {
-    if (y + 7 * scale <= s_y0 || y >= s_y1) {
+    if (y + 7 * scale <= s_y0 - 2 || y >= s_y1 + 2) {
         return;
     }
-    for (; *s; s++, x += 6 * scale) {
-        const uint8_t *g = glyph(*s);
-        if (!g) {
-            continue;
-        }
-        for (int r = 0; r < 7; r++) {
-            for (int col = 0; col < 5; col++) {
-                if (g[r] & (0x10 >> col)) {
-                    gfx_fill_rect(x + col * scale, y + r * scale, scale, scale, c);
+    /* light text gets a dark outline so it reads on a bright sky or sun too */
+    const uint16_t v = (uint16_t)((c >> 8) | (c << 8));                  /* colours are stored byte-swapped */
+    const int lum = ((v >> 11) & 31) * 2 + ((v >> 5) & 63) + (v & 31);   /* 0..156 */
+    const int o = lum < 60 ? 0 : scale >= 4 ? 2 : 1;
+    for (int pass = o ? 0 : 1; pass < 2; pass++) {
+        const int e = pass ? 0 : o;
+        const uint16_t pc = pass ? c : RGB(8, 10, 22);
+        int px = x;
+        for (const char *p = s; *p; p++, px += 6 * scale) {
+            const uint8_t *g = glyph(*p);
+            if (!g) {
+                continue;
+            }
+            for (int r = 0; r < 7; r++) {
+                for (int col = 0; col < 5; col++) {
+                    if (g[r] & (0x10 >> col)) {
+                        gfx_fill_rect(px + col * scale - e, y + r * scale - e, scale + 2 * e, scale + 2 * e, pc);
+                    }
                 }
             }
         }

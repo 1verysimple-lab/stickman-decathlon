@@ -28,44 +28,121 @@ fetch("firmware/version.json").then((r) => r.json())
   .then((v) => { $("fw-version").textContent = `Firmware ${v.version} · ${(v.app_bytes / 1048576).toFixed(1)} MB`; })
   .catch(() => {});
 
-let data = null, current = "100m";
+let data = null, view = "overview", current = "100m";
+const MEDAL = ["🥇", "🥈", "🥉"];
+const nation = (cc) => `${flag(cc)}${esc(NATIONS[cc] || cc)}`;
+const evName = (k) => (EVENTS.find((e) => e[0] === k) || [k, k])[1];
 
 function fmt(ev, perf) {
-  const unit = data?.events?.[ev]?.unit || "";
+  const unit = data?.events?.[ev]?.unit || (ev === "deca" ? "PTS" : "");
   return unit === "PTS" ? `${Math.round(perf)} PTS` : `${perf.toFixed(2)} ${unit}`;
 }
 
-function showEvent(ev) {
-  current = ev;
-  for (const b of $("tabs").children) b.setAttribute("aria-selected", b.dataset.ev === ev);
-  const e = data?.events?.[ev];
-  if (!e || !e.top.length) {
-    $("rows").innerHTML = `<tr><td colspan="4" class="muted">No records yet. Be the first to sync!</td></tr>`;
-    $("nations").innerHTML = "";
-    return;
-  }
-  $("rows").innerHTML = e.top.map((r, i) =>
-    `<tr><td>${i + 1}</td><td>${esc(r.tag)}</td><td>${flag(r.cc)}${esc(NATIONS[r.cc] || r.cc)}</td><td class="r">${fmt(ev, r.perf)}</td></tr>`).join("");
-  const nations = [...e.nations].sort((a, b) => (e.lower ? a.perf - b.perf : b.perf - a.perf));
-  $("nations").innerHTML = nations.map((n) =>
-    `<li><span>${flag(n.cc)}${esc(NATIONS[n.cc] || n.cc)}</span><span>${fmt(ev, n.perf)}</span></li>`).join("");
+/* world rank of an athlete's mark in an event: 0-based, or -1 */
+function worldPlace(ev, a) {
+  const top = data?.events?.[ev]?.top || [];
+  return top.findIndex((r) => r.tag === a.tag && r.perf === a.best[ev]);
 }
 
-$("tabs").innerHTML = EVENTS.map(([key, name]) => `<button data-ev="${key}">${name.replace(" THROW", "")}</button>`).join("");
-$("tabs").addEventListener("click", (e) => { if (e.target.dataset.ev) showEvent(e.target.dataset.ev); });
+function rowsOrEmpty(list, cols, render) {
+  return list.length ? list.map(render).join("") : `<tr><td colspan="${cols}" class="muted">No records yet. Be the first to sync!</td></tr>`;
+}
+
+function showOverview() {
+  const cards = [["deca", "DECATHLON TOTAL"], ...EVENTS.map(([k, n]) => [k, n])].map(([k, name]) => {
+    const e = data?.events?.[k];
+    const top = e?.top || [];
+    const head = top[0]
+      ? `<div class="ov-rec"><span class="ov-mark">${fmt(k, top[0].perf)}</span><span>${nation(top[0].cc)} · <b>${esc(top[0].tag)}</b></span></div>`
+      : `<div class="ov-rec muted">No record yet</div>`;
+    const rest = top.slice(1, 3).map((r, i) =>
+      `<li><span>${MEDAL[i + 1]} ${flag(r.cc)}${esc(r.tag)}</span><span>${fmt(k, r.perf)}</span></li>`).join("");
+    return `<button class="ov-card${k === "deca" ? " deca" : ""}" data-go="${k}"><span class="n">${k === "deca" ? "ALL TEN" : "EVENT " + (EVENTS.findIndex((x) => x[0] === k) + 1)}</span>
+      <h3>${name}</h3>${head}<ol>${rest}</ol></button>`;
+  });
+  $("ov-grid").innerHTML = cards.join("");
+}
+
+function showDeca() {
+  const top = data?.events?.deca?.top || [];
+  $("deca-rows").innerHTML = rowsOrEmpty(top, 4, (r, i) =>
+    `<tr><td>${MEDAL[i] || i + 1}</td><td>${esc(r.tag)}</td><td>${nation(r.cc)}</td><td class="r">${fmt("deca", r.perf)}</td></tr>`);
+}
+
+let athSort = "medals";
+function showAthletes() {
+  const list = [...(data?.athletes || [])];
+  const cols = [["deca", "TOTAL"], ...EVENTS.map(([k, n]) => [k, n.replace(" THROW", "").replace("HIGH ", "")])];
+  const medals = (a) => cols.reduce((m, [k]) => { const p = worldPlace(k, a); return m + (p >= 0 && p < 3 ? 3 - p : 0); }, 0);
+  const better = (k, x, y) => {   // sort: missing marks last
+    const lower = data?.events?.[k]?.lower ?? false;
+    if (x == null) return 1;
+    if (y == null) return -1;
+    return lower ? x - y : y - x;
+  };
+  if (athSort === "medals") list.sort((a, b) => medals(b) - medals(a) || Object.keys(b.best).length - Object.keys(a.best).length);
+  else list.sort((a, b) => better(athSort, a.best[athSort], b.best[athSort]));
+  const head = `<thead><tr><th>Athlete</th>${cols.map(([k, n]) =>
+    `<th class="r sort${athSort === k ? " on" : ""}" data-sort="${k}">${n}</th>`).join("")}<th class="r sort${athSort === "medals" ? " on" : ""}" data-sort="medals">MEDALS</th></tr></thead>`;
+  const body = list.length ? list.map((a) => `<tr><td class="who">${flag(a.cc)}<b>${esc(a.tag)}</b></td>${cols.map(([k]) => {
+    const v = a.best[k];
+    if (v == null) return `<td class="r muted">–</td>`;
+    const p = worldPlace(k, a);
+    return `<td class="r${p === 0 ? " gold" : ""}">${p >= 0 && p < 3 ? MEDAL[p] + " " : ""}${fmt(k, v).replace(" PTS", "").replace(/ [SM]$/, "")}</td>`;
+  }).join("")}<td class="r">${medals(a) || ""}</td></tr>`).join("")
+    : `<tr><td colspan="${cols.length + 2}" class="muted">No athletes yet.</td></tr>`;
+  $("ath-table").innerHTML = head + `<tbody>${body}</tbody>`;
+}
+$("ath-table").addEventListener("click", (e) => {
+  const k = e.target.closest("[data-sort]")?.dataset.sort;
+  if (k) { athSort = k; showAthletes(); }
+});
+
+function showEvent(ev) {
+  current = ev;
+  const e = data?.events?.[ev];
+  $("rows").innerHTML = rowsOrEmpty(e?.top || [], 4, (r, i) =>
+    `<tr><td>${MEDAL[i] || i + 1}</td><td>${esc(r.tag)}</td><td>${nation(r.cc)}</td><td class="r">${fmt(ev, r.perf)}</td></tr>`);
+  const nations = [...(e?.nations || [])].sort((a, b) => (e.lower ? a.perf - b.perf : b.perf - a.perf));
+  $("nations").innerHTML = nations.map((n) =>
+    `<li><span>${nation(n.cc)}</span><span>${fmt(ev, n.perf)}</span></li>`).join("");
+}
+
+function show(v, ev) {
+  view = v;
+  if (ev) current = ev;
+  for (const id of ["overview", "deca", "athletes", "event"]) $(`view-${id}`).hidden = id !== v;
+  for (const b of $("tabs").children) b.setAttribute("aria-selected", b.dataset.view === v);
+  for (const b of $("ev-tabs").children) b.setAttribute("aria-selected", v === "event" && b.dataset.ev === current);
+  if (v === "overview") showOverview();
+  else if (v === "deca") showDeca();
+  else if (v === "athletes") showAthletes();
+  else showEvent(current);
+}
+
+$("tabs").innerHTML = [["overview", "OVERVIEW"], ["deca", "DECATHLON"], ["athletes", "ATHLETES"]]
+  .map(([v, n]) => `<button role="tab" data-view="${v}">${n}</button>`).join("");
+$("ev-tabs").innerHTML = EVENTS.map(([key, name]) => `<button role="tab" data-ev="${key}">${name.replace(" THROW", "")}</button>`).join("");
+$("tabs").addEventListener("click", (e) => { const v = e.target.closest("[data-view]")?.dataset.view; if (v) show(v); });
+$("ev-tabs").addEventListener("click", (e) => { const k = e.target.closest("[data-ev]")?.dataset.ev; if (k) show("event", k); });
+$("ov-grid").addEventListener("click", (e) => {
+  const k = e.target.closest("[data-go]")?.dataset.go;
+  if (k) show(k === "deca" ? "deca" : "event", k === "deca" ? undefined : k);
+});
 
 const api = (window.SD_CONFIG && window.SD_CONFIG.api) || "";
 if (!api) {
   $("board-note").textContent = "The online leaderboard is being set up. Records will appear here once the server is live.";
-  showEvent(current);
+  show(view);
 } else {
   fetch(`${api}/v1/board`).then((r) => r.json()).then((d) => {
     data = d;
+    const n = (d.athletes || []).length;
     const when = new Date(d.updated * 1000).toLocaleString();
-    $("board-note").textContent = `Live from every Mosaico that has synced · updated ${when}`;
-    showEvent(current);
+    $("board-note").textContent = `Live from every Mosaico that has synced · ${n} athlete${n === 1 ? "" : "s"} · updated ${when}`;
+    show(view);
   }).catch(() => {
     $("board-note").textContent = "Couldn't reach the leaderboard right now. Try again in a minute.";
-    showEvent(current);
+    show(view);
   });
 }
