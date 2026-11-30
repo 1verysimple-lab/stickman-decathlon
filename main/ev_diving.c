@@ -6,9 +6,13 @@
  * screen: hold the ball inside one to perform that trick (~0.45 s). Slipping
  * out mid-trick breaks it (-2). Repeating a trick scores half. In the last
  * moments the ENTRY circle lights up in the middle: be in it at the splash for
- * a clean entry; hitting the water mid-trick is a SMACK. ~4.1 s of air time
+ * a clean entry; hitting the water mid-trick is a SMACK. ~4.8 s of air time
  * ("movie" gravity; a real 50 m fall is 3.2 s). Three dives, best counts, each followed by
  * a slow-motion replay.
+ *
+ * Harder tricks have smaller circles and score more. Chaining tricks pays a
+ * route bonus: the next circle round the ring is a LINK (+1), the far side is
+ * a CROSS (+3), and every new trick after the second adds a COMBO bonus.
  */
 
 #include <math.h>
@@ -33,7 +37,10 @@ static const char *TAG = "diving";
 #define DIVES       3
 #define NTRICK      5
 #define HOLD_T      0.38f       /* hold in a circle to land the trick */
-#define CIRCLE_R    48.0f
+#define CIRCLE_R    56.0f       /* the biggest trick circle */
+#define LINK_PTS    1.0f        /* chain to the neighbouring circle */
+#define CROSS_PTS   3.0f        /* chain across the ring */
+#define COMBO_PTS   2.0f        /* per new trick after the second */
 #define TRK_CX     240.0f
 #define TRK_CY     262.0f
 #define TRK_RAD    125.0f
@@ -41,7 +48,7 @@ static const char *TAG = "diving";
 #define ENTRY_WIN   0.7f        /* entry circle shows for the last 0.7 s */
 #define BALL_K      3600.0f     /* px/s^2 per unit of tilt (sine) */
 #define BALL_FRIC   3.5f        /* higher = stops where you put it */
-#define G_DIVE      6.5f        /* "movie" gravity: ~4.1 s of hang time for tricks */
+#define G_DIVE      4.8f        /* "movie" gravity: ~4.8 s of hang time for tricks */
 #define PITCH_SIGN  1.0f
 #define ROLL_SIGN   (-1.0f)     /* Blues: left/right was reversed */
 #define TURBULENCE  350.0f
@@ -51,14 +58,16 @@ typedef struct {
     const char *name;
     float value;
     float rot;          /* rotation added by the trick (rad, negative = forward) */
+    float r;            /* circle radius: harder trick = smaller target */
 } trick_t;
 
+/* round the ring from the top, clockwise */
 static const trick_t TRICKS[NTRICK] = {
-    {"TUCK",  4.0f, -6.2832f},
-    {"PIKE",  5.0f, -6.2832f},
-    {"TWIST", 6.0f,  0.0f},
-    {"FLIP",  7.0f, -6.2832f},
-    {"SWAN",  3.0f,  0.0f},
+    {"TUCK",  4.0f, -6.2832f, 50.0f},
+    {"PIKE",  5.0f, -6.2832f, 45.0f},
+    {"TWIST", 7.0f,  0.0f,    39.0f},
+    {"FLIP",  8.0f, -6.2832f, 33.0f},
+    {"SWAN",  3.0f,  0.0f,    56.0f},
 };
 
 typedef enum { PH_READY, PH_AIR, PH_SPLASH, PH_REPLAY, PH_DONE } phase_t;
@@ -78,6 +87,8 @@ static struct {
     float prog;                 /* 0..1 progress of the current trick */
     bool landed_this_visit;
     int count[NTRICK];
+    int last_trick;             /* the previous trick landed this dive (-1 none) */
+    int distinct;               /* different tricks landed this dive */
     float score;
     float entry_bonus;
     bool smack;
@@ -121,6 +132,8 @@ static void new_dive(void)
     V.prog = 0.0f;
     V.landed_this_visit = false;
     memset(V.count, 0, sizeof(V.count));
+    V.last_trick = -1;
+    V.distinct = 0;
     V.score = 0.0f;
     V.entry_bonus = 0.0f;
     V.smack = false;
@@ -283,7 +296,7 @@ static void trick_update(float dt)
     for (int i = 0; i < NTRICK; i++) {
         float cx, cy;
         circle_pos(i, &cx, &cy);
-        if ((V.bx - cx) * (V.bx - cx) + (V.by - cy) * (V.by - cy) <= CIRCLE_R * CIRCLE_R) {
+        if ((V.bx - cx) * (V.bx - cx) + (V.by - cy) * (V.by - cy) <= TRICKS[i].r * TRICKS[i].r) {
             in = i;
         }
     }
@@ -304,15 +317,38 @@ static void trick_update(float dt)
         V.prog += dt / HOLD_T;
         if (V.prog >= 1.0f) {
             const trick_t *tr = &TRICKS[V.cur];
-            const float pts = tr->value * (V.count[V.cur] ? 0.5f : 1.0f);
+            const bool fresh = V.count[V.cur] == 0;
+            const float pts = tr->value * (fresh ? 1.0f : 0.5f);
+            /* route bonus: how far round the ring from the last trick */
+            float bonus = 0.0f;
+            const char *route = NULL;
+            if (V.last_trick >= 0 && V.last_trick != V.cur) {
+                const int d = (V.cur - V.last_trick + NTRICK) % NTRICK;
+                const int steps = d < NTRICK - d ? d : NTRICK - d;   /* 1 = neighbour, 2 = across */
+                bonus = steps >= 2 ? CROSS_PTS : LINK_PTS;
+                route = steps >= 2 ? "CROSS" : "LINK";
+            }
+            if (fresh) {
+                V.distinct++;
+                if (V.distinct >= 3) {
+                    bonus += COMBO_PTS * (V.distinct - 2);
+                }
+            }
             V.count[V.cur]++;
-            V.score += pts;
+            V.last_trick = V.cur;
+            V.score += pts + bonus;
             V.rot_base += tr->rot;
             V.prog = 0.0f;
             V.landed_this_visit = true;
-            static char buf[20];
-            snprintf(buf, sizeof(buf), "%s +%.0f", tr->name, pts);
-            msg(buf, C_GREEN, 0.8f);
+            static char buf[32];
+            if (V.distinct >= 3 && fresh) {
+                snprintf(buf, sizeof(buf), "%s +%.0f COMBO x%d!", tr->name, pts + bonus, V.distinct);
+            } else if (route) {
+                snprintf(buf, sizeof(buf), "%s +%.0f %s!", tr->name, pts + bonus, route);
+            } else {
+                snprintf(buf, sizeof(buf), "%s +%.0f", tr->name, pts);
+            }
+            msg(buf, bonus >= CROSS_PTS ? C_GOLD : C_GREEN, 0.9f);
             int done = 0;
             for (int i = 0; i < NTRICK; i++) {
                 done += V.count[i] ? 1 : 0;
@@ -470,13 +506,16 @@ static void draw_overlay(void)
         circle_pos(i, &cx, &cy);
         const bool here = V.cur == i;
         if (V.count[i]) {
-            gfx_fill_circle_alpha(cx, cy, CIRCLE_R, C_GREEN, 70);
+            gfx_fill_circle_alpha(cx, cy, TRICKS[i].r, C_GREEN, 70);
         }
         if (here && V.prog > 0.0f && !V.landed_this_visit) {
-            gfx_fill_circle_alpha(cx, cy, CIRCLE_R * V.prog, C_YELLOW, 110);
+            gfx_fill_circle_alpha(cx, cy, TRICKS[i].r * V.prog, C_YELLOW, 110);
         }
-        gfx_ring_alpha(cx, cy, CIRCLE_R, 3.0f, here ? C_YELLOW : C_WHITE, 220);
-        gfx_text_c((int)cx, (int)cy - 7, TRICKS[i].name, 2, here ? C_YELLOW : C_WHITE);
+        gfx_ring_alpha(cx, cy, TRICKS[i].r, 3.0f, here ? C_YELLOW : C_WHITE, 220);
+        gfx_text_c((int)cx, (int)cy - 12, TRICKS[i].name, 2, here ? C_YELLOW : C_WHITE);
+        char pv[8];
+        snprintf(pv, sizeof(pv), "%.0f", TRICKS[i].value * (V.count[i] ? 0.5f : 1.0f));
+        gfx_text_c((int)cx, (int)cy + 6, pv, 1, V.count[i] ? C_GREY : C_GOLD);   /* repeats score half */
     }
     gfx_ring_alpha(TRK_CX, TRK_CY, ENTRY_R, entry ? 4.0f : 1.5f, entry ? C_CYAN : C_WHITE, entry ? 240 : 80);
     if (entry) {
@@ -561,14 +600,14 @@ static float result(void)
 }
 
 const event_def_t ev_diving = {
-    .key = "dive", .rules = 1,
+    .key = "dive", .rules = 2,   /* 2: more air, sized circles, route bonuses */
     .state = &V, .state_size = sizeof(V),
     .name = "HIGH DIVING",
-    .how = {"TILT TO ROLL THE BALL", "HOLD IT IN A CIRCLE", "FOR THAT TRICK, THEN", "END IN THE ENTRY RING"},
+    .how = {"TILT TO ROLL THE BALL", "HOLD IT IN A CIRCLE = TRICK", "SMALL = HARD, ACROSS = BONUS", "END IN THE ENTRY RING"},
     .lower_better = false,
     .unit = "PTS",
     .pts_zero = 3.0f,
-    .pts_ref = 26.0f,
+    .pts_ref = 32.0f,
     .start = start,
     .update = update,
     .render = render,
