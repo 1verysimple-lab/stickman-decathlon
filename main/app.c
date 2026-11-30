@@ -1389,6 +1389,9 @@ static void update(float dt)
             click();
             if (A.confirm_reset) {
                 scores_clear_all();
+                for (int i = 0; i < PLAYER_MAX; i++) {
+                    ghost_forget_slot(i);   /* a fresh start: no old PB ghosts either */
+                }
                 A.confirm_reset = false;
                 audio_tone(300.0f, 150.0f, 200, 0.5f);
             } else {
