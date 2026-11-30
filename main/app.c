@@ -393,7 +393,7 @@ static void mascot(void)
         p.elb[1] = 0.55f;
     }
     stick_shadow(A.jog_x, MASCOT_Y, 0.8f);
-    stick_style(band, &A.rib);
+    stick_style_me(&A.rib);
     stick_draw(A.jog_x, MASCOT_Y, 0.8f, &p, body, C_WHITE);
     if (flag) {
         float hx, hy;
@@ -1041,6 +1041,22 @@ static void begin_play(void)
     trophy_notes_clear();
     arena_set_weather(outdoor(A.ev) ? A.wind : 0.0f, outdoor(A.ev) && A.rain,
                       outdoor(A.ev) && gear_on(my_slot(), GEAR_NIGHT));
+    {
+        /* the rivals: three other nations */
+        uint8_t nat[3];
+        for (int i = 0; i < 3; i++) {
+            bool ok;
+            do {
+                nat[i] = (uint8_t)(esp_random() % (uint32_t)g_country_count);
+                ok = nat[i] != my_country();
+                for (int j = 0; j < i; j++) {
+                    ok = ok && nat[j] != nat[i];
+                }
+            } while (!ok);
+        }
+        arena_set_rivals(nat);
+    }
+    kayak_set_ai_button(A.daily || A.deca);   /* otherwise the AI button is the pause button */
     rewind_begin(g_events[A.ev]);
     g_events[A.ev]->start();
     go(SC_PLAY);
@@ -2437,7 +2453,7 @@ static void render_champion(void)
         stick_pose_t p;
         stick_pose_celebrate(&p, A.t);
         stick_shadow(390, 392, 0.8f);
-        stick_style(band, NULL);
+        stick_style_me(&A.rib);
         stick_draw(390, 392, 0.8f, &p, body, C_WHITE);
     }
     button((rect_t){140, 404, 200, 52}, "MENU", A.t > 1.5f, C_GREEN);

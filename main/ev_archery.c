@@ -286,7 +286,7 @@ static void draw_archer(void)
     if (A.ph == PH_DONE) {
         stick_pose_celebrate(&p, A.t);
     }
-    stick_style(stick_player_band(), NULL);
+    stick_style_me(NULL);
     stick_draw(x, y, s, &p, stick_player_body(), C_WHITE);
     if (A.ph == PH_DONE) {
         return;

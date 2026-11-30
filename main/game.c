@@ -25,6 +25,8 @@
 #include "rewind.h"
 #include "ghost.h"
 
+static bool s_ai_ok = true;   /* the AI button paddles / surges (not in single events: it pauses) */
+
 
 /* ---------- tuning ---------- */
 #define RACE_LEN      200.0f   /* metres */
@@ -727,7 +729,7 @@ static void update(float dt)
     G.t += dt;
     read_imu(dt);
     float rel = G.tilt - G.center;
-    bool btn_ai = board_btn_ai_pressed();
+    bool btn_ai = board_btn_ai_pressed() && s_ai_ok;   /* single events: AI = pause */
     bool btn_boot = board_btn_boot_pressed();
 
     /* Touch is read by the app (app.c) and handed in through ev_kayak.update(). */
@@ -1385,6 +1387,11 @@ void kayak_init(void)
     G.imu_ok = board_imu_ok();
     reset_race();
     G.st = ST_COUNT;
+}
+
+void kayak_set_ai_button(bool on)
+{
+    s_ai_ok = on;
 }
 
 int kayak_get_level(void)

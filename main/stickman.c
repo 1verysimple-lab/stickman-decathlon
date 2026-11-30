@@ -27,7 +27,8 @@ static struct {
     uint16_t player_body, player_band;
     uint8_t player_gear;
     uint8_t player_dance;
-} s_st = {0, NULL, RGB(255, 214, 60), 0, 0, 0};
+    bool me;                 /* the next figure is the player (wears the gear) */
+} s_st = {0, NULL, RGB(255, 214, 60), 0, 0, 0, false};
 
 static inline void limb_end(float x, float y, float ang, float len, float *ox, float *oy)
 {
@@ -159,6 +160,14 @@ void stick_style(uint16_t band, const stick_ribbon_t *ribbon)
 {
     s_st.band = band;
     s_st.ribbon = ribbon;
+    s_st.me = false;
+}
+
+void stick_style_me(const stick_ribbon_t *ribbon)
+{
+    s_st.band = s_st.player_band;
+    s_st.ribbon = ribbon;
+    s_st.me = true;
 }
 
 void stick_draw_rot(float hx, float hy, float s, const stick_pose_t *p, float rot, uint16_t body, uint16_t head)
@@ -171,7 +180,8 @@ void stick_draw_rot(float hx, float hy, float s, const stick_pose_t *p, float ro
     s_st.band = 0;   /* style applies to one figure only */
     s_st.ribbon = NULL;
     /* trophy gear: only on the figure in the player's own headband */
-    const uint8_t gear = (band && band == s_st.player_band) ? s_st.player_gear : 0;
+    const uint8_t gear = s_st.me ? s_st.player_gear : 0;   /* only on the player's own figure */
+    s_st.me = false;
 
     if (gear & STICK_GEAR_CAPE) {
         draw_cape(&k, rib, s);

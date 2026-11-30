@@ -81,6 +81,19 @@ bool arena_rows(int y0, int y1)
 }
 
 static struct { float wind; bool rain, night; } s_wx;
+static uint8_t s_rnat[3] = {255, 255, 255};
+
+void arena_set_rivals(const uint8_t nat[3])
+{
+    for (int i = 0; i < 3; i++) {
+        s_rnat[i] = nat[i];
+    }
+}
+
+uint8_t arena_rival_nation(int i)
+{
+    return (i >= 0 && i < 3) ? s_rnat[i] : 255;
+}
 
 void arena_set_weather(float wind, bool rain, bool night)
 {

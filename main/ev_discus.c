@@ -348,7 +348,7 @@ static void render(void)
         const float air = spinning ? -c * Q.spin * 320.0f : 0.0f;   /* flung out against the turn */
         stick_ribbon_follow(&Q.rib, ax, GROUND_Y + bob, 1.0f, &p, air, -fabsf(sn) * Q.spin * 60.0f, Q.fdt);
     }
-    stick_style(stick_player_band(), &Q.rib);
+    stick_style_me(&Q.rib);
     stick_draw(ax, GROUND_Y + bob, 1.0f, &p, stick_player_body(), C_WHITE);
     if (spinning && !behind) {
         gfx_line(hx, hy, ox, oy, 2.0f, RGB(255, 230, 200));

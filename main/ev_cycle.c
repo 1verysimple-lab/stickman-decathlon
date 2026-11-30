@@ -24,6 +24,7 @@
 #include "rewind.h"
 #include "arena.h"
 #include "ghost.h"
+#include "countries.h"
 
 static const char *TAG = "cycle";
 
@@ -184,6 +185,9 @@ static void start(void)
         C.rv[i].vm = DIST / (C.rv[i].T - tau * (1.0f - expf(-C.rv[i].T / tau)));
         C.rv[i].fin = -1.0f;
         C.rv[i].col = col[i];
+        if (arena_rival_nation(i) < g_country_count) {
+            C.rv[i].col = g_countries[arena_rival_nation(i)].main;   /* national jersey */
+        }
         C.rv[i].lane = lane[i];
     }
     if (ghost_active()) {

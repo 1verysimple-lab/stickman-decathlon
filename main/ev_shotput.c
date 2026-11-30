@@ -272,7 +272,7 @@ static void render(void)
     }
     arena_target_line(sx_of(arena_target()), GROUND_Y);
     stick_shadow(ax, GROUND_Y, 1.0f);
-    stick_style(stick_player_band(), NULL);
+    stick_style_me(NULL);
     stick_draw(ax, GROUND_Y, 1.0f, &p, stick_player_body(), C_WHITE);
 
     const uint16_t shot = RGB(70, 70, 80);

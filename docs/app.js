@@ -70,7 +70,7 @@ function rowsOrEmpty(list, cols, render) {
 function figure(gear) {
   const g = (b) => (gear & (1 << b)) !== 0;
   const band = g(3) ? "#ffc828" : "#e53935";
-  return `<svg viewBox="0 0 120 150" aria-hidden="true">
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 150" aria-hidden="true">
     <defs><linearGradient id="rb" x1="0" x2="1"><stop offset="0" stop-color="#e53935"/><stop offset=".33" stop-color="#ff9a00"/>
       <stop offset=".66" stop-color="#ffe14a"/><stop offset="1" stop-color="#3cc85a"/></linearGradient></defs>
     ${g(1) ? `<path d="M56 40 L30 58 L22 118 L60 80 Z" fill="#b9142a"/>` : ""}
@@ -140,6 +140,90 @@ $("ath-share").addEventListener("click", async () => {
     if (navigator.share) await navigator.share({ title: text, url });
     else { await navigator.clipboard.writeText(url); $("ath-shared").textContent = "Link copied!"; }
   } catch { /* cancelled */ }
+});
+
+/* ---- share card: a 1200 x 630 picture of the athlete ---- */
+const loadImg = (src) => new Promise((ok, fail) => {
+  const im = new Image();
+  im.crossOrigin = "anonymous";
+  im.onload = () => ok(im);
+  im.onerror = fail;
+  im.src = src;
+});
+
+async function makeCard(a) {
+  await Promise.all([document.fonts.load('48px "Press Start 2P"'), document.fonts.load("600 28px Inter")]).catch(() => {});
+  const W = 1200, H = 630, c = document.createElement("canvas");
+  c.width = W; c.height = H;
+  const g = c.getContext("2d");
+  const bg = g.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, "#0b1530"); bg.addColorStop(1, "#1d2f5c");
+  g.fillStyle = bg; g.fillRect(0, 0, W, H);
+  g.fillStyle = "#c4543c"; g.fillRect(0, H - 70, W, 50);      // the track
+  g.fillStyle = "#388e3c"; g.fillRect(0, H - 20, W, 20);
+  g.fillStyle = "#ffc828"; g.fillRect(0, 0, 14, H - 70);
+  // the stickman in their gear
+  const svg = new Blob([figure(a.gear || 0)], { type: "image/svg+xml" });
+  const url = URL.createObjectURL(svg);
+  try { g.drawImage(await loadImg(url), 50, 70, 360, 450); } catch { /* skip */ } finally { URL.revokeObjectURL(url); }
+  // flag, name, nation
+  try { g.drawImage(await loadImg(`https://cdn.jsdelivr.net/npm/flag-icons@7.2.3/flags/4x3/${a.cc}.svg`), 450, 70, 128, 96); } catch { /* skip */ }
+  g.fillStyle = "#9aa7c7"; g.font = '16px "Press Start 2P"';
+  g.fillText("STICKMAN DECATHLON", 600, 110);
+  g.fillStyle = "#eef2ff"; g.font = "600 30px Inter";
+  g.fillText(NATIONS[a.cc] || a.cc.toUpperCase(), 600, 150);
+  g.fillStyle = "#ffc828"; g.font = '64px "Press Start 2P"';
+  g.fillText(a.tag, 450, 260);
+  // stats
+  const tr = a.trophies || 0, got = TROPHIES.filter((_, i) => tr & (1 << i)).length;
+  let medals = 0;
+  const bests = [["deca", "DECATHLON"], ...EVENTS.map(([k, n]) => [k, n])].filter(([k]) => a.best[k] != null).map(([k, n]) => {
+    const r = (data?.events?.[k]?.top || []).findIndex((x) => x.id === a.id);
+    if (r >= 0 && r < 3) medals++;
+    return { n, v: fmt(k, a.best[k]), r };
+  }).sort((x, y) => (x.r < 0 ? 99 : x.r) - (y.r < 0 ? 99 : y.r));
+  g.fillStyle = "#eef2ff"; g.font = "600 30px Inter";
+  const stats = [`🏆 ${got}/${TROPHIES.length} trophies`, `🥇 ${medals} world medal${medals === 1 ? "" : "s"}`];
+  if (a.streak) stats.push(`🔥 ${a.streak}-day streak`);
+  if (a.weekly_wins) stats.push(`👑 ×${a.weekly_wins}`);
+  // stats: one line if it fits, else two
+  let line = "", y0 = 320;
+  for (const st of stats) {
+    const next = line ? `${line}    ${st}` : st;
+    if (g.measureText(next).width > 700 && line) { g.fillText(line, 450, y0); y0 += 40; line = st; } else line = next;
+  }
+  g.fillText(line, 450, y0);
+  g.font = "600 28px Inter";
+  bests.slice(0, y0 > 320 ? 2 : 3).forEach((b, i) => {
+    const y = y0 + 65 + i * 46;
+    g.fillStyle = b.r === 0 ? "#ffc828" : "#d5ddf5";
+    g.fillText(`${b.r >= 0 && b.r < 3 ? MEDAL[b.r] : "•"}  ${b.n}`, 450, y);
+    g.textAlign = "right"; g.fillText(`${b.v}${b.r >= 0 ? `   #${b.r + 1}` : ""}`, 1150, y); g.textAlign = "left";
+  });
+  g.fillStyle = "#ffffff"; g.font = '14px "Press Start 2P"';
+  g.fillText("1verysimple-lab.github.io/stickman-decathlon", 450, H - 38);
+  return new Promise((ok) => c.toBlob(ok, "image/png"));
+}
+
+$("ath-card").addEventListener("click", async () => {
+  const a = (data?.athletes || []).find((x) => x.id === athId);
+  if (!a) return;
+  $("ath-shared").textContent = "Making the card…";
+  const blob = await makeCard(a);
+  const file = new File([blob], `stickman-${a.tag.toLowerCase().replace(/\s+/g, "-")}.png`, { type: "image/png" });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: `${a.tag} · Stickman Decathlon`, url: location.href });
+      $("ath-shared").textContent = "";
+      return;
+    }
+  } catch { /* cancelled: fall back to a download */ }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = file.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+  $("ath-shared").textContent = "Card downloaded!";
 });
 
 function route() {

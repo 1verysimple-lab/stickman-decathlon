@@ -54,6 +54,10 @@ bool arena_rows(int y0, int y1);
 /** Sky, sun, stands with crowd (parallax 0.5) and ad boards. cam_px = camera x in pixels. */
 void arena_stadium(float cam_px, bool excited, float t);
 
+/* ---- the CPU rivals' nations (picked by the app before each event; 255 = none) ---- */
+void arena_set_rivals(const uint8_t nat[3]);
+uint8_t arena_rival_nation(int i);
+
 /* ---- weather (stadium events): wind in m/s, + = tailwind (the way you run / throw) ---- */
 void arena_set_weather(float wind, bool rain, bool night);
 float arena_wind(void);

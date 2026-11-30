@@ -28,6 +28,8 @@ typedef struct {
 /** Style for the NEXT stick_draw / stick_draw_rot call only: headband colour
  *  (0 = none) and an optional ribbon. */
 void stick_style(uint16_t band, const stick_ribbon_t *ribbon);
+/** Style the next figure as the player: their headband, ribbon and trophy gear. */
+void stick_style_me(const stick_ribbon_t *ribbon);
 
 /** Move the ribbon with the head. `air_vx/vy` = how the air moves past the
  *  athlete on screen in px/s (e.g. -speed * pixels_per_metre for a runner

@@ -270,7 +270,7 @@ static void render(void)
         const float k = Q.ph == PH_SPIN ? arena_clampf(fabsf(Q.rate) / 320.0f, 0.0f, 1.0f) : 0.0f;
         stick_ribbon_follow(&Q.rib, ax, GROUND_Y, 1.0f, &p, -cosf(Q.heading * 0.0174533f) * k * 320.0f, 0.0f, Q.fdt);
     }
-    stick_style(stick_player_band(), &Q.rib);
+    stick_style_me(&Q.rib);
     stick_draw(ax, GROUND_Y, 1.0f, &p, stick_player_body(), C_WHITE);
 
     /* the hammer: a heavy ball on a wire */

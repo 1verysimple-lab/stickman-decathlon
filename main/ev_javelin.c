@@ -344,7 +344,7 @@ static void draw_athlete(void)
     if (gfx_clip_y0() == 0) {
         stick_ribbon_follow(&J.rib, x, GROUND_Y, 0.9f, &p, -J.v * PPM, 0.0f, J.fdt);
     }
-    stick_style(stick_player_band(), &J.rib);
+    stick_style_me(&J.rib);
     stick_draw(x, GROUND_Y, 0.9f, &p, stick_player_body(), C_WHITE);
     if (holding) {
         float hx, hy;

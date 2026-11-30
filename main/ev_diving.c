@@ -544,7 +544,7 @@ static void render(void)
         if (gfx_clip_y0() == 0) {
             stick_ribbon_follow(&V.rib, 150.0f, DIVER_Y + 48.0f, 0.9f, &p, -20.0f, 0.0f, V.fdt);
         }
-        stick_style(stick_player_band(), &V.rib);
+        stick_style_me(&V.rib);
         stick_draw(150.0f, DIVER_Y + 48.0f, 0.9f, &p, body, C_WHITE);
     } else if (V.ph == PH_AIR) {
         /* smear: fading copies where he was while spinning fast */
@@ -558,7 +558,7 @@ static void render(void)
             const float vfall = (G_DIVE * V.t - 1.2f) * PPM_Y;
             stick_ribbon_follow_rot(&V.rib, V.x, DIVER_Y, 0.9f, &p, rot, -30.0f, -vfall, V.fdt);
         }
-        stick_style(stick_player_band(), &V.rib);
+        stick_style_me(&V.rib);
         stick_draw_rot(V.x, DIVER_Y, 0.9f, &p, rot, body, C_WHITE);
     }
 

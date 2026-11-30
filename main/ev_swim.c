@@ -28,6 +28,7 @@
 #include "arena.h"
 #include "ghost.h"
 #include "trophies.h"
+#include "countries.h"
 
 static const char *TAG = "swim";
 
@@ -164,6 +165,9 @@ static void start(void)
         r->react = 0.55f + arena_frand() * 0.25f;
         r->fin = -1.0f;
         r->cap = caps[i];
+        if (arena_rival_nation(i) < g_country_count) {
+            r->cap = g_countries[arena_rival_nation(i)].main;   /* national cap */
+        }
         r->lane = lanes[i];
         r->stroke = arena_frand() * 6.28f;
     }

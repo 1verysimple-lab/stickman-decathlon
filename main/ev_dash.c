@@ -23,6 +23,7 @@
 #include "rewind.h"
 #include "arena.h"
 #include "ghost.h"
+#include "countries.h"
 
 static const char *TAG = "track";
 
@@ -60,7 +61,8 @@ typedef struct {
     float d, v, phase;
     float vmax, tau, react;   /* rivals: analytic race profile */
     float fin;
-    uint16_t col;
+    uint16_t col, band;       /* rivals: their nation's jersey + headband */
+    uint8_t nat;
     int lane;
     float hop_t;              /* time since a hurdle hop started (<0 = not hopping) */
 } runner_t;
@@ -140,12 +142,19 @@ static void setup_rivals(void)
         r->vmax = D.c->dist / (tt - r->tau * (1.0f - expf(-tt / r->tau)));
         r->fin = -1.0f;
         r->col = cols[i];
+        r->nat = arena_rival_nation(i);
+        if (r->nat < g_country_count) {
+            r->col = g_countries[r->nat].main;
+            r->band = g_countries[r->nat].second != g_countries[r->nat].main ? g_countries[r->nat].second : C_WHITE;
+        }
         r->lane = lanes[i];
         r->phase = frand() * 6.28f;
         r->hop_t = -1.0f;
     }
     if (ghost_active()) {
         D.rv[GHOST_RV].col = GHOST_COL;
+        D.rv[GHOST_RV].band = 0;
+        D.rv[GHOST_RV].nat = 255;
         D.rv[GHOST_RV].react = 0.0f;   /* the ghost's clock already includes its reaction */
     }
 }
@@ -551,7 +560,7 @@ static void draw_runner(const runner_t *r, bool me)
         if (gfx_clip_y0() == 0) {
             stick_ribbon_follow(&D.rib, x, y - lift, s, &p, -r->v * D.c->ppm, 0.0f, D.fdt);
         }
-        stick_style(stick_player_band(), &D.rib);
+        stick_style_me(&D.rib);
         /* dust puffs behind the feet */
         for (int i = 0; i < 24; i++) {
             if (D.dust[i].life > 0.0f) {
@@ -561,7 +570,13 @@ static void draw_runner(const runner_t *r, bool me)
         }
     }
     const bool ghost = !me && r == &D.rv[GHOST_RV] && ghost_active();
-    stick_draw(x, y - lift, s, &p, r->col, me ? C_WHITE : r->col);
+    if (!me && r->band) {
+        stick_style(r->band, NULL);   /* a rival's national headband */
+    }
+    stick_draw(x, y - lift, s, &p, r->col, me || r->nat < g_country_count ? C_WHITE : r->col);
+    if (!me && r->nat < g_country_count && D.ph <= PH_SET) {
+        flag_draw(r->nat, (int)x - 12, (int)(y - 128 * s), 24, 16, 0.0f, 0.0f);   /* who's in which lane */
+    }
     if (ghost) {
         gfx_text_c((int)x, (int)(y - lift - 124 * s) - 8, ghost_label(), 2, GHOST_COL);
     }
