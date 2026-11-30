@@ -107,5 +107,8 @@ check(bool(_prof) and _prof[0].get("trophies") == 31 and _prof[0].get("gear") ==
       f"athlete profile on the website feed ({_prof[0] if _prof else None})")
 _top = _b["events"]["100m"]["top"]
 check(all("id" in r and "device" not in r for r in _top), "event top lists carry athlete ids, not board ids")
+_wk = _b.get("weekly") or {}
+check(any(r.get("tag") == "DAILY" and r.get("points", 0) >= 1 for r in _wk.get("table", [])),
+      f"weekly league counts today's daily ({(_wk.get('table') or [])[:2]})")
 print(board[:300])
 sys.exit(1 if failed else 0)

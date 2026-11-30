@@ -72,6 +72,11 @@ function challenge(day) {
 
 const today = () => Math.floor(now() / 86400);
 
+// ---- weekly league: daily-challenge places give points, Monday to Sunday (UTC) ----
+const WEEK_PTS = [10, 8, 6, 5, 4, 3, 2];   // then 1 for taking part
+const weekStart = (day) => day - ((day + 3) % 7);   // day 0 (1 Jan 1970) was a Thursday
+const WEEKS_BACK = 12;
+
 const POW_BITS = 18;
 const TIME_WINDOW = 600;      // seconds either way
 const SYNC_GAP = 30;          // seconds between syncs per board
@@ -340,6 +345,33 @@ async function board(req, env, ctx) {
       }
     }
   }
+  // ---- weekly league + past champions ----
+  const ws = weekStart(today());
+  const drows = await env.DB.prepare(
+    "SELECT day, device, tag, cc, sk FROM daily WHERE day >= ? AND day <= ? ORDER BY day, sk LIMIT 20000")
+    .bind(ws - WEEKS_BACK * 7, ws + 6).all();
+  const weeks = {};   // week start -> athlete key -> {pts, days}
+  let curDay = null, place = 0;
+  for (const r of drows.results) {
+    if (r.day !== curDay) { curDay = r.day; place = 0; }
+    short[r.device] ||= hex(await sha256(`${env.SALT || "sd"}|ath|${r.device}`)).slice(0, 10);
+    const k = `${short[r.device]}-${r.tag}`;
+    const w = (weeks[weekStart(r.day)] ||= {});
+    const e = (w[k] ||= { id: k, tag: r.tag, cc: r.cc, points: 0, days: 0 });
+    e.points += WEEK_PTS[place] ?? 1;
+    e.days++;
+    place++;
+  }
+  const ranked = (w) => Object.values(w || {}).sort((a, b) => b.points - a.points || b.days - a.days);
+  const champions = [];
+  for (let s = ws - 7; s >= ws - WEEKS_BACK * 7; s -= 7) {
+    const top = ranked(weeks[s])[0];
+    if (top) champions.push({ week: s, ...top });
+  }
+  const weekly = { start: ws, ends_in: (ws + 7) * 86400 - now(), table: ranked(weeks[ws]).slice(0, 20), champions };
+  for (const c of champions) if (byKey[c.id.replace("-", "|")]) byKey[c.id.replace("-", "|")].weekly_wins =
+    (byKey[c.id.replace("-", "|")].weekly_wins || 0) + 1;
+
   const athletes = Object.values(byKey);
   const dailyOf = async (day, n) => {
     const ch = challenge(day), meta = EVENTS[ch.ev];
@@ -349,7 +381,7 @@ async function board(req, env, ctx) {
   };
   const daily = { today: await dailyOf(today(), 20), yesterday: await dailyOf(today() - 1, 3),
                   resets_in: 86400 - (now() % 86400) };
-  const res = new Response(JSON.stringify({ updated: now(), events, athletes, daily }), {
+  const res = new Response(JSON.stringify({ updated: now(), events, athletes, daily, weekly }), {
     headers: { "content-type": "application/json", "cache-control": "public, max-age=60", ...CORS },
   });
   ctx.waitUntil(cache.put(req, res.clone()));

@@ -118,6 +118,7 @@ function showAthlete(id) {
     `<span class="chip">🏆 ${got}/${TROPHIES.length} trophies</span>`,
     `<span class="chip">🥇 ${medals} world medal${medals === 1 ? "" : "s"}</span>`,
     a.streak ? `<span class="chip">🔥 ${a.streak}-day streak</span>` : "",
+    a.weekly_wins ? `<span class="chip gear">👑 Champion of the week ×${a.weekly_wins}</span>` : "",
     a.dance != null ? `<span class="chip">💃 ${DANCES[a.dance] || "Classic"}</span>` : "",
     ...worn.map((w) => `<span class="chip gear">${w}</span>`),
   ].join("");
@@ -180,6 +181,19 @@ function showToday() {
   $("today-rows").innerHTML = rowsOrEmpty(d.top, 4, (r, i) =>
     `<tr><td>${MEDAL[i] || i + 1}</td><td>${esc(r.tag)}</td><td>${nation(r.cc)}</td><td class="r">${dailyFmt(d, r.perf)}</td></tr>`);
   $("yday-what").textContent = y ? `${evName(y.ev)}${y.twist !== "NONE" ? " · " + y.twist : ""}` : "";
+  // the weekly league
+  const w = data?.weekly;
+  if (w) {
+    const dh = Math.max(0, Math.round(w.ends_in / 3600));
+    $("week-note").textContent = `Every daily challenge gives points by place (10, 8, 6, 5, 4, 3, 2, then 1 for taking part). ` +
+      `The week ends Sunday midnight UTC (in ${Math.floor(dh / 24)}d ${dh % 24}h).`;
+    $("week-rows").innerHTML = rowsOrEmpty(w.table, 5, (r, i) =>
+      `<tr><td>${MEDAL[i] || i + 1}</td><td>${athLink(r.id, r.tag)}</td><td>${nation(r.cc)}</td><td class="r">${r.days}</td><td class="r"><b>${r.points}</b></td></tr>`);
+    const wk = (s) => new Date(s * 86400000).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+    $("champs").innerHTML = (w.champions || []).map((c) =>
+      `<li><span>${wk(c.week)} · ${flag(c.cc)}${athLink(c.id, c.tag)}</span><span>${c.points} pts</span></li>`).join("") ||
+      `<li class="muted">The first champion is crowned on Monday.</li>`;
+  }
   $("yday").innerHTML = (y?.top || []).map((r, i) =>
     `<li><span>${MEDAL[i]} ${flag(r.cc)}${esc(r.tag)}</span><span>${dailyFmt(y, r.perf)}</span></li>`).join("") || `<li class="muted">nobody played</li>`;
 }

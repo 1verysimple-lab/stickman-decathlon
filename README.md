@@ -20,6 +20,8 @@ Ten motion-controlled stickman events for the Espressif **ESP-Mosaico (ESP32-S31
 
 **Trophy room:** 24 trophies per athlete (a milestone in every event, plus specials like Ghost Buster, Top of the World, Combo King and the 8000/9000 decathlon clubs). Some unlock gear your stickman wears: shades, a cape, a rainbow ribbon, a gold headband and a crown.
 
+**Weekly league:** every daily challenge gives points by place (10, 8, 6, 5, 4, 3, 2, then 1 for taking part). The site keeps a Monday-to-Sunday table, crowns a Champion of the week, and shows the crown on their athlete page.
+
 **Daily challenge:** one event a day (UTC) for everyone, sometimes with a twist: TURBO (the whole event runs 20% faster) or MIRROR (left and right swapped, on the steering events). Three tries per athlete, the best counts, a daily world leaderboard on the site, and a streak for days in a row. The board learns the challenge at a sync and uploads its best at the next one.
 
 **Ghost racing:** the four races (100 m, cycling, swim, kayak) record every run. Your best becomes your ghost, and one rival replays it exactly, drawn see-through. Pick MY PB, NATION, REGION or WORLD before the start: syncs upload your PB ghosts and bring back the record holders' runs.
