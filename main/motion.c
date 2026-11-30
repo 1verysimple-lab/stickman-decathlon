@@ -203,9 +203,17 @@ static float fast_axis(int i)
     return v;
 }
 
+static volatile bool s_mirror;   /* daily challenge MIRROR: left is right */
+
+void motion_set_mirror(bool on)
+{
+    s_mirror = on;
+}
+
 float motion_roll(void)
 {
-    return fast_axis(0);   /* same axis the kayak rows with */
+    const float r = fast_axis(0);   /* same axis the kayak rows with */
+    return s_mirror ? -r : r;
 }
 
 float motion_pitch(void)

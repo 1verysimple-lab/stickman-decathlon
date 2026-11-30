@@ -67,6 +67,16 @@ float online_record(const event_def_t *ev, opp_mode_t mode, const char *cc, char
 const char *online_region_of(const char *cc);
 const char *online_region_name(const char *cc);
 
+/* daily challenge (from the last sync) */
+typedef struct {
+    uint32_t day;
+    int ev;                   /* event index */
+    int twist;                /* twist_t (daily.h) */
+    int n;
+    struct { float perf; char tag[9]; char cc[3]; } top[5];   /* today's leaders at the last sync */
+} online_daily_t;
+bool online_daily(online_daily_t *out);
+
 /* firmware updates (checked during every sync, from the website) */
 bool online_update_available(void);
 /** Newer version on offer, e.g. "1.2.1" ("" = none). */

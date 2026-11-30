@@ -47,3 +47,18 @@ CREATE TABLE IF NOT EXISTS ghosts (
   at     INTEGER NOT NULL,
   PRIMARY KEY (device, tag, ev, rules)
 );
+
+-- daily challenge: each athlete's best on the challenge of that UTC day
+CREATE TABLE IF NOT EXISTS daily (
+  day    INTEGER NOT NULL,             -- unix time / 86400
+  device TEXT NOT NULL,
+  tag    TEXT NOT NULL,
+  cc     TEXT NOT NULL,
+  ev     TEXT NOT NULL,
+  rules  INTEGER NOT NULL,
+  perf   REAL NOT NULL,
+  sk     REAL NOT NULL,
+  at     INTEGER NOT NULL,
+  PRIMARY KEY (day, device, tag)
+);
+CREATE INDEX IF NOT EXISTS daily_board ON daily (day, sk);

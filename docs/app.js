@@ -48,6 +48,40 @@ function rowsOrEmpty(list, cols, render) {
   return list.length ? list.map(render).join("") : `<tr><td colspan="${cols}" class="muted">No records yet. Be the first to sync!</td></tr>`;
 }
 
+/* ---- daily challenge ---- */
+const TWIST_TEXT = { NONE: "normal rules", TURBO: "TURBO: everything 20% faster", MIRROR: "MIRROR: left and right swapped" };
+const dailyFmt = (d, perf) => (d.unit === "PTS" ? `${Math.round(perf)} PTS` : `${perf.toFixed(2)} ${d.unit}`);
+let resetAt = 0;
+
+function countdown() {
+  const s = Math.max(0, Math.round((resetAt - Date.now()) / 1000));
+  return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
+}
+
+function showBanner() {
+  const d = data?.daily?.today;
+  if (!d) return;
+  const b = $("daily-banner");
+  b.hidden = false;
+  const lead = d.top[0] ? ` · leader ${flag(d.top[0].cc)}<b>${esc(d.top[0].tag)}</b> ${dailyFmt(d, d.top[0].perf)}` : " · no results yet";
+  b.innerHTML = `<span class="k">TODAY'S CHALLENGE</span><span class="ev">${evName(d.ev)}${d.twist !== "NONE" ? ` <i>${d.twist}</i>` : ""}</span>` +
+    `<span class="m">${lead} · next one in <b id="cd">${countdown()}</b></span>`;
+}
+
+function showToday() {
+  const d = data?.daily?.today, y = data?.daily?.yesterday;
+  if (!d) { $("today-rows").innerHTML = `<tr><td colspan="4" class="muted">No challenge info yet.</td></tr>`; return; }
+  $("today-note").innerHTML = `<b>${evName(d.ev)}</b> · ${TWIST_TEXT[d.twist]} · 3 tries per athlete, best counts · next challenge in ${countdown()} (midnight UTC).`;
+  $("today-rows").innerHTML = rowsOrEmpty(d.top, 4, (r, i) =>
+    `<tr><td>${MEDAL[i] || i + 1}</td><td>${esc(r.tag)}</td><td>${nation(r.cc)}</td><td class="r">${dailyFmt(d, r.perf)}</td></tr>`);
+  $("yday-what").textContent = y ? `${evName(y.ev)}${y.twist !== "NONE" ? " · " + y.twist : ""}` : "";
+  $("yday").innerHTML = (y?.top || []).map((r, i) =>
+    `<li><span>${MEDAL[i]} ${flag(r.cc)}${esc(r.tag)}</span><span>${dailyFmt(y, r.perf)}</span></li>`).join("") || `<li class="muted">nobody played</li>`;
+}
+
+$("daily-banner").addEventListener("click", () => show("today"));
+setInterval(() => { const c = document.getElementById("cd"); if (c) c.textContent = countdown(); }, 30000);
+
 function showOverview() {
   const cards = [["deca", "DECATHLON TOTAL"], ...EVENTS.map(([k, n]) => [k, n])].map(([k, name]) => {
     const e = data?.events?.[k];
@@ -113,16 +147,17 @@ function showEvent(ev) {
 function show(v, ev) {
   view = v;
   if (ev) current = ev;
-  for (const id of ["overview", "deca", "athletes", "event"]) $(`view-${id}`).hidden = id !== v;
+  for (const id of ["today", "overview", "deca", "athletes", "event"]) $(`view-${id}`).hidden = id !== v;
   for (const b of $("tabs").children) b.setAttribute("aria-selected", b.dataset.view === v);
   for (const b of $("ev-tabs").children) b.setAttribute("aria-selected", v === "event" && b.dataset.ev === current);
-  if (v === "overview") showOverview();
+  if (v === "today") showToday();
+  else if (v === "overview") showOverview();
   else if (v === "deca") showDeca();
   else if (v === "athletes") showAthletes();
   else showEvent(current);
 }
 
-$("tabs").innerHTML = [["overview", "OVERVIEW"], ["deca", "DECATHLON"], ["athletes", "ATHLETES"]]
+$("tabs").innerHTML = [["today", "TODAY"], ["overview", "OVERVIEW"], ["deca", "DECATHLON"], ["athletes", "ATHLETES"]]
   .map(([v, n]) => `<button role="tab" data-view="${v}">${n}</button>`).join("");
 $("ev-tabs").innerHTML = EVENTS.map(([key, name]) => `<button role="tab" data-ev="${key}">${name.replace(" THROW", "")}</button>`).join("");
 $("tabs").addEventListener("click", (e) => { const v = e.target.closest("[data-view]")?.dataset.view; if (v) show(v); });
@@ -139,6 +174,8 @@ if (!api) {
 } else {
   fetch(`${api}/v1/board`).then((r) => r.json()).then((d) => {
     data = d;
+    resetAt = Date.now() + (d.daily?.resets_in || 0) * 1000;
+    showBanner();
     const n = (d.athletes || []).length;
     const when = new Date(d.updated * 1000).toLocaleString();
     $("board-note").textContent = `Live from every Mosaico that has synced · ${n} athlete${n === 1 ? "" : "s"} · updated ${when}`;

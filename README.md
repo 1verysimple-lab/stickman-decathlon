@@ -6,6 +6,8 @@ Ten motion-controlled stickman events for the Espressif **ESP-Mosaico (ESP32-S31
 
 **Play it:** https://1verysimple-lab.github.io/stickman-decathlon/ (flash it from Chrome or Edge).
 
+**Daily challenge:** one event a day (UTC) for everyone, sometimes with a twist: TURBO (the whole event runs 20% faster) or MIRROR (left and right swapped, on the steering events). Three tries per athlete, the best counts, a daily world leaderboard on the site, and a streak for days in a row. The board learns the challenge at a sync and uploads its best at the next one.
+
 **Ghost racing:** the four races (100 m, cycling, swim, kayak) record every run. Your best becomes your ghost, and one rival replays it exactly, drawn see-through. Pick MY PB, NATION, REGION or WORLD before the start: syncs upload your PB ghosts and bring back the record holders' runs.
 
 **Battery:** the start screen shows the charge (from the board's fuel gauge). Settings has SCREEN HIGH / MEDIUM / LOW: the AMOLED is the biggest power user, and the Mosaico's cell is only 65 mAh.

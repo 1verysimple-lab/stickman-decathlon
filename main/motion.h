@@ -52,6 +52,8 @@ void motion_spin_zero(void);
  * Fast-filtered (tau ~40 ms) gravity direction in board axes: sine of the
  * left/right roll (X) and forward/back pitch (Y). Signed, -1..1. */
 float motion_roll(void);
+/** Daily challenge MIRROR: swap left and right for every event that reads motion_roll(). */
+void motion_set_mirror(bool on);
 float motion_pitch(void);
 
 /* ---- Aim (throws, jumps) ---- */

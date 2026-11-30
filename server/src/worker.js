@@ -49,6 +49,29 @@ const RACE_DM = { "100m": 1000, "cycle": 7500, "swim": 2000, "kayak": 2000 };
 const GHOST_DT = 0.2;          // seconds per sample
 const MAX_GHOSTS = 40;         // per sync
 
+// ---- daily challenge: one event a day (UTC), the same for everyone ----
+const DAILY_EVENTS = ["100m", "cycle", "shot", "discus", "swim", "dive", "hammer", "javelin", "archery", "kayak"];
+const MIRROR_OK = new Set(["dive", "hammer", "archery", "cycle"]);   // events you steer with tilt
+const TWISTS = ["NONE", "TURBO", "MIRROR"];
+const DAILY_TOP = 5;          // in the sync reply
+
+function dayHash(day) {
+  let h = (day * 2654435761) >>> 0;
+  h ^= h >>> 15; h = Math.imul(h, 0x2c1b3c6d) >>> 0; h ^= h >>> 12;
+  return h >>> 0;
+}
+
+function challenge(day) {
+  const pick = (d) => DAILY_EVENTS[dayHash(d) % DAILY_EVENTS.length];
+  let ev = pick(day);
+  if (ev === pick(day - 1)) ev = DAILY_EVENTS[(DAILY_EVENTS.indexOf(ev) + 1) % DAILY_EVENTS.length];
+  const r = dayHash(day * 7919 + 101) % 4;  // half the days plain, a quarter TURBO, a quarter MIRROR
+  const twist = r < 2 ? "NONE" : r === 2 || !MIRROR_OK.has(ev) ? "TURBO" : "MIRROR";
+  return { day, ev, twist };
+}
+
+const today = () => Math.floor(now() / 86400);
+
 const POW_BITS = 18;
 const TIME_WINDOW = 600;      // seconds either way
 const SYNC_GAP = 30;          // seconds between syncs per board
@@ -98,7 +121,7 @@ function fields(body) {
     const sp = line.indexOf(" ");
     if (sp > 0) {
       const k = line.slice(0, sp);
-      if (k === "S" || k === "G") (out[k] ||= []).push(line.slice(sp + 1));
+      if (k === "S" || k === "G" || k === "Y") (out[k] ||= []).push(line.slice(sp + 1));
       else out[k] = line.slice(sp + 1).trim();
     }
   }
@@ -199,6 +222,22 @@ async function sync(req, env) {
     ).bind(id, tag, ev, rules, fin, data, now()).run();
   }
 
+  // ---- daily challenge results: today's (or yesterday's, if synced late) best per athlete ----
+  for (const line of (f.Y || []).slice(0, 16)) {
+    const [dayS, ev, rulesS, tagRaw, cc, perfS] = line.trim().split(/\s+/);
+    const day = parseInt(dayS, 10), rules = parseInt(rulesS, 10), perf = parseFloat(perfS);
+    const tag = cleanTag(tagRaw || ""), meta = EVENTS[ev];
+    if (!(day === today() || day === today() - 1) || challenge(day).ev !== ev) continue;
+    if (!meta || !tag || !REGION_OF[cc] || !Number.isFinite(perf) || perf < meta[1] || perf > meta[2]) continue;
+    if (ev === "swim" && rules >= 2 && perf < 25) continue;
+    const sk = meta[0] ? perf : -perf;
+    await env.DB.prepare(
+      `INSERT INTO daily (day, device, tag, cc, ev, rules, perf, sk, at) VALUES (?,?,?,?,?,?,?,?,?)
+       ON CONFLICT (day, device, tag) DO UPDATE SET perf = excluded.perf, sk = excluded.sk, cc = excluded.cc, at = excluded.at
+       WHERE excluded.sk < daily.sk`
+    ).bind(day, id, tag, cc, ev, rules, perf, sk, now()).run();
+  }
+
   // ---- records back: newest rules per event, world top 3, nation + region bests ----
   const ccs = [...new Set((f.C || "").split(/\s+/).filter((c) => REGION_OF[c]))].slice(0, 8);
   const regions = [...new Set(ccs.map((c) => REGION_OF[c]))];
@@ -232,6 +271,12 @@ async function sync(req, env) {
       for (const reg of regions) out += line("R", ccs.find((c) => REGION_OF[c] === reg), await G("AND s.region = ?", reg));
     }
   }
+  // today's challenge and its leaders
+  const ch = challenge(today());
+  out += `D ${ch.day} ${ch.ev} ${ch.twist} ${86400 - (now() % 86400)}\n`;
+  const dtop = await env.DB.prepare(
+    "SELECT perf, tag, cc FROM daily WHERE day = ? ORDER BY sk LIMIT ?").bind(ch.day, DAILY_TOP).all();
+  for (const r of dtop.results) out += `DT ${r.perf} ${r.tag.replace(/ /g, "_")} ${r.cc}\n`;
   return text(out);
 }
 
@@ -265,7 +310,15 @@ async function board(req, env, ctx) {
     if (r.at > a.at) { a.at = r.at; a.cc = r.cc; }
   }
   const athletes = Object.values(byKey);
-  const res = new Response(JSON.stringify({ updated: now(), events, athletes }), {
+  const dailyOf = async (day, n) => {
+    const ch = challenge(day), meta = EVENTS[ch.ev];
+    const top = await env.DB.prepare(
+      "SELECT tag, cc, perf FROM daily WHERE day = ? ORDER BY sk LIMIT ?").bind(day, n).all();
+    return { ...ch, lower: meta[0], unit: meta[3], top: top.results };
+  };
+  const daily = { today: await dailyOf(today(), 20), yesterday: await dailyOf(today() - 1, 3),
+                  resets_in: 86400 - (now() % 86400) };
+  const res = new Response(JSON.stringify({ updated: now(), events, athletes, daily }), {
     headers: { "content-type": "application/json", "cache-control": "public, max-age=60", ...CORS },
   });
   ctx.waitUntil(cache.put(req, res.clone()));

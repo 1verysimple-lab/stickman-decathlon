@@ -5,6 +5,7 @@ Usage: python test_client.py [http://127.0.0.1:8787]
 import hashlib
 import hmac
 import random
+import time
 import sys
 import urllib.error
 import urllib.request
@@ -52,6 +53,10 @@ st, _ = req("POST", "/v1/register", f"T {t}\nP 12345\n")
 check(st == 400, "register with bad proof-of-work is refused")
 
 
+# a plausible daily result for every event (the server keeps only today's event)
+DAILY_TRY = [("100m", 12.5), ("cycle", 80), ("shot", 15), ("discus", 40), ("swim", 50), ("dive", 20),
+             ("hammer", 40), ("javelin", 50), ("archery", 40), ("kayak", 40)]
+
 # a 100 m ghost: 63 samples (12.4 s), 99.2 m
 GOOD_GHOST = "0" + "@" * 62
 
@@ -70,11 +75,16 @@ st, body = sync(["S 100m 1 BLUES se 12.340\n", "S swim 1 BLUES se 19.840\n", "S 
                  "S nope 1 BLUES se 1\n",             # unknown event -> dropped
                  "G 100m 1 BLUES se 12.340 " + GOOD_GHOST + "\n",      # matches the 12.34 -> kept
                  "G swim 1 BLUES se 19.840 0" + "5" * 99 + "\n",       # only 49.5 m of 200 -> refused
-                 "G 100m 1 ANNA_B de 12.340 " + GOOD_GHOST + "\n"])    # no such score -> refused
+                 "G 100m 1 ANNA_B de 12.340 " + GOOD_GHOST + "\n"] +   # no such score -> refused
+                [f"Y {int(time.time()) // 86400} {ev} 1 DAILY se {p}\n" for ev, p in DAILY_TRY])  # only today's counts
 check(st == 200 and body.startswith("OK 3"), f"sync accepted 3 of 6 ({body.splitlines()[0] if body else st})")
 check(f"G W 100m 1 - BLUES se 12.34 {GOOD_GHOST}" in body, "world ghost comes back")
 check(f"G N 100m 1 se BLUES se 12.34 {GOOD_GHOST}" in body, "nation ghost comes back")
 check("G W swim" not in body and "ANNA_B de 12.34" not in body, "bad ghosts are refused")
+dline = next((l for l in body.splitlines() if l.startswith("D ")), "")
+check(len(dline.split()) == 5 and dline.split()[3] in ("NONE", "TURBO", "MIRROR"), f"daily challenge comes back ({dline})")
+dts = [l for l in body.splitlines() if l.startswith("DT ")]
+check(len(dts) == 1 and "DAILY se" in dts[0], f"only today's daily result counts ({dts})")
 check("E 100m 1" in body and "W 12.34 BLUES se" in body, "world record comes back")
 check("N se 12.34 BLUES" in body, "nation record comes back")
 check("R se 12.34 BLUES se" in body and "R de 61.2 ANNA_B de" in body, "region records come back")

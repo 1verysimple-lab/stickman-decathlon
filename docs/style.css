@@ -58,6 +58,16 @@ nav { display: flex; justify-content: space-between; align-items: center; paddin
 .nations li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
 .fi { margin-right: 8px; border-radius: 2px; }
 .ev-tabs button { font-size: 8px; padding: 7px 8px; background: transparent; }
+
+/* daily challenge banner */
+.daily-banner { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; width: 100%; text-align: left; cursor: pointer;
+  font: inherit; color: var(--text); background: linear-gradient(100deg, #3a2a08, var(--panel) 70%); border: 1px solid #ffc82866;
+  border-left: 5px solid var(--gold); border-radius: 8px; padding: 12px 16px; margin: 0 0 14px; }
+.daily-banner:hover, .daily-banner:focus-visible { border-color: var(--gold); outline: none; }
+.daily-banner .k { font-family: "Press Start 2P", monospace; font-size: 9px; color: var(--gold); }
+.daily-banner .ev { font-family: "Press Start 2P", monospace; font-size: 14px; }
+.daily-banner .ev i { font-style: normal; color: #ff9a3c; margin-left: 6px; }
+.daily-banner .m { color: #d5ddf5; font-size: 14px; }
 .scroll { overflow-x: auto; border-radius: 8px; }
 .view .sub { margin: 0 0 12px; }
 

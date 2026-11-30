@@ -50,8 +50,16 @@
 <section id="board">
   <h2>Leaderboard</h2>
   <p class="sub" id="board-note">Records from every Mosaico that has synced. The board only turns Wi-Fi on when its owner taps SYNC.</p>
+  <button class="daily-banner" id="daily-banner" hidden></button>
   <div class="tabs" id="tabs" role="tablist"></div>
   <div class="tabs ev-tabs" id="ev-tabs" role="tablist"></div>
+  <div id="view-today" class="view" hidden>
+    <p class="sub" id="today-note"></p>
+    <div class="board-wrap">
+      <div class="scroll"><table class="board"><thead><tr><th>#</th><th>Athlete</th><th>Nation</th><th class="r">Result</th></tr></thead><tbody id="today-rows"></tbody></table></div>
+      <aside class="nations"><h3>Yesterday</h3><p class="muted small" id="yday-what"></p><ol id="yday"></ol></aside>
+    </div>
+  </div>
   <div id="view-overview" class="view"><div class="ov-grid" id="ov-grid"><p class="muted">Loading…</p></div></div>
   <div id="view-deca" class="view" hidden>
     <p class="sub">Best full-decathlon total per athlete: all ten events in one go.</p>

@@ -39,6 +39,7 @@
 #include "ghost.h"
 #include "nvs.h"
 #include "qr_board.h"
+#include "daily.h"
 
 static const char *TAG = "app";
 
@@ -62,7 +63,7 @@ typedef enum {
     SC_MENU, SC_EVENTS, SC_INTRO, SC_PLAY, SC_RESULT, SC_SUMMARY, SC_RECORDS, SC_SETTINGS,
     SC_PLAYERS, SC_NAME, SC_COUNTRY, SC_CARD, SC_REPLAY,
     SC_ONLINE, SC_WIFI_LIST, SC_WIFI_PASS,
-    SC_LINEUP, SC_STANDINGS, SC_ABOUT, SC_QR,
+    SC_LINEUP, SC_STANDINGS, SC_ABOUT, SC_QR, SC_DAILY,
 } scene_t;
 
 #define LU_MAX 4   /* athletes in one hot-seat session */
@@ -111,6 +112,8 @@ static struct {
     float batt_t;            /* time to the next reading */
     int bright;              /* screen brightness step: 0 high, 1 medium, 2 low */
     scene_t qr_back;         /* where BACK on the QR screen goes */
+    bool daily;              /* playing the daily challenge */
+    int twist;               /* its twist (twist_t) */
     int chip_dir;            /* which arrow was tapped: -1 / +1 */
     opp_mode_t opp;          /* who to race: my PB / nation / region / world record */
     char wifi_ssid[33];      /* network picked in the list */
@@ -388,6 +391,8 @@ static void format_best(int ev, char *buf, int len)
 /* ---------- scenes: update ---------- */
 
 static const rect_t R_DECA = {40, 176, 190, 56}, R_EVENTS = {250, 176, 190, 56};
+static const rect_t R_DAILY = {40, 312, 400, 50};
+static const char *const s_twist_short[3] = {"", "TURBO", "MIRROR"};
 static const rect_t R_RECORDS = {40, 244, 190, 56}, R_SETTINGS = {250, 244, 190, 56};
 static const rect_t R_LEFT = {40, 316, 190, 52}, R_RIGHT = {250, 316, 190, 52};
 static const rect_t R_REPLAY = {150, 380, 180, 46};
@@ -490,11 +495,16 @@ static void finish_event(void)
 {
     const event_def_t *ev = g_events[A.ev];
     A.perf = ev->result();
-    if (A.perf > 0.0f && my_cc()) {
+    /* a twisted daily is a different game: it doesn't touch your records or ghosts */
+    const bool counts = !(A.daily && A.twist != TWIST_NONE);
+    if (A.daily) {
+        daily_record(my_slot(), A.perf, ev->lower_better);
+    }
+    if (counts && A.perf > 0.0f && my_cc()) {
         ghost_finish(A.ev, my_slot(), A.perf, my_name(), my_cc());
     }
     A.pts = event_points(ev, A.perf);
-    A.rank = A.perf >= 0.0f ? scores_submit(A.ev, A.perf, A.pts, my_name(), my_country()) : -1;
+    A.rank = (counts && A.perf >= 0.0f) ? scores_submit(A.ev, A.perf, A.pts, my_name(), my_country()) : -1;
     A.place = (ev->place && A.perf >= 0.0f) ? ev->place() : 0;
     A.ev_perf[A.turn] = A.perf;
     A.ev_pts[A.turn] = A.pts;
@@ -679,6 +689,7 @@ static void kb_type(char *buf, int max, char ch)
 static void update(float dt)
 {
     A.t += dt;
+    motion_set_mirror(A.sc == SC_PLAY && A.daily && A.twist == TWIST_MIRROR);   /* daily MIRROR */
     A.batt_t -= dt;
     if (A.batt_t <= 0.0f) {
         A.batt_t = 5.0f;
@@ -707,6 +718,7 @@ static void update(float dt)
     switch (A.sc) {
     case SC_MENU:
         A.nlu = 0;   /* no session: "me" is the active athlete */
+        A.daily = false;
         {
             static bool confirmed;
             if (!confirmed && A.t > 3.0f) {
@@ -730,6 +742,9 @@ static void update(float dt)
         } else if (hit(R_EVENTS)) {
             click();
             open_lineup(false);
+        } else if (hit(R_DAILY)) {
+            click();
+            go(SC_DAILY);
         } else if (hit(R_RECORDS)) {
             click();
             go(SC_RECORDS);
@@ -801,13 +816,15 @@ static void update(float dt)
         } else if (hit(R_LEFT) || A.in.btn_boot) {
             click();
             A.deca = false;
-            go(SC_MENU);
+            go(A.daily ? SC_DAILY : SC_MENU);
         }
         break;
 
     case SC_PLAY: {
-        const bool over = g_events[A.ev]->update(dt, &A.in);
-        rewind_record(dt);
+        /* daily TURBO: the whole event runs faster */
+        const float edt = (A.daily && A.twist == TWIST_TURBO) ? dt * TURBO_SPEED : dt;
+        const bool over = g_events[A.ev]->update(edt, &A.in);
+        rewind_record(edt);
         if (over) {
             finish_event();
         }
@@ -861,6 +878,14 @@ static void update(float dt)
                 click();
                 A.deca = false;
                 go(SC_MENU);
+            }
+        } else if (A.daily) {
+            if (hit(R_LEFT) && daily_tries_left(my_slot()) > 0) {
+                click();
+                start_event(A.ev);
+            } else if (hit(R_RIGHT) || A.in.btn_boot) {
+                click();
+                go(SC_DAILY);
             }
         } else {
             if (hit(R_LEFT)) {
@@ -1120,6 +1145,30 @@ static void update(float dt)
         }
         break;
 
+    case SC_DAILY: {
+        online_daily_t dc;
+        const bool have = online_daily(&dc);
+        if (hit((rect_t){250, 404, 190, 52})) {
+            if (!have) {
+                click();
+                online_ack();
+                go(SC_ONLINE);
+            } else if (player_active() && daily_tries_left(player_active_index()) > 0) {
+                click();
+                A.nlu = 0;
+                A.deca = false;
+                A.daily = true;
+                A.twist = dc.twist;
+                start_event(dc.ev);
+            }
+        } else if (hit((rect_t){40, 404, 190, 52}) || A.in.btn_boot) {
+            click();
+            A.daily = false;
+            go(SC_MENU);
+        }
+        break;
+    }
+
     case SC_ABOUT:
         if (hit(R_BACK_LOW) || A.in.btn_boot) {
             click();
@@ -1281,6 +1330,17 @@ static void render_menu(void)
     button(R_EVENTS, "EVENTS", false, C_CYAN);
     button(R_RECORDS, "RECORDS", false, C_CYAN);
     button(R_SETTINGS, "SETTINGS", false, C_CYAN);
+    {
+        /* today's challenge, straight from the start screen */
+        online_daily_t dc;
+        if (online_daily(&dc)) {
+            snprintf(buf, sizeof(buf), "DAILY: %s%s%s", s_ev_names[dc.ev], dc.twist ? " " : "", s_twist_short[dc.twist]);
+        } else {
+            snprintf(buf, sizeof(buf), "DAILY CHALLENGE");
+        }
+        const bool fresh = online_daily(&dc) && daily_tries_left(player_active_index()) > 0;
+        button(R_DAILY, buf, fresh, C_GOLD);
+    }
     if (online_update_available() && ((int)(A.t * 2.0f) & 1) == 0) {
         /* a newer version is on the website */
         const int bx = R_SETTINGS.x + R_SETTINGS.w - 70, by = R_SETTINGS.y - 10;
@@ -1290,7 +1350,7 @@ static void render_menu(void)
     const score_table_t *t = scores_get(EV_COUNT);
     if (t->n) {
         snprintf(buf, sizeof(buf), "BEST DECATHLON %ld PTS", (long)t->e[0].pts);
-        gfx_text_c(240, 328, buf, 2, C_GOLD);
+        gfx_text_c(240, 374, buf, 2, C_GOLD);
     }
     mascot();
 }
@@ -1327,6 +1387,11 @@ static void render_intro(void)
         gfx_text_c(240, 42, buf, 2, C_GOLD);
         flag_draw(my_country(), 34, 36, 36, 24, 1.5f, A.t * 6.0f);
         flag_draw(my_country(), 410, 36, 36, 24, 1.5f, A.t * 6.0f + 1.0f);
+    } else if (A.daily) {
+        static const char *const tw[3] = {"", " - TURBO!", " - MIRROR!"};
+        snprintf(buf, sizeof(buf), "DAILY TRY %d/%d%s", DAILY_TRIES - daily_tries_left(my_slot()) + 1, DAILY_TRIES,
+                 tw[A.twist]);
+        gfx_text_c(240, 42, buf, 2, A.twist ? C_ORANGE : C_GOLD);
     } else {
         snprintf(buf, sizeof(buf), A.deca ? "DECATHLON - EVENT %d OF 10" : "EVENT %d", A.ev + 1);
         gfx_text_c(240, 42, buf, 2, C_CYAN);
@@ -1434,6 +1499,18 @@ static void render_result(void)
     } else if (A.deca) {
         button(R_LEFT, "QUIT", false, C_GREY);
         button(R_RIGHT, next_event(A.ev) >= 0 ? "NEXT EVENT" : "FINISH", true, C_GREEN);
+    } else if (A.daily) {
+        const int left = daily_tries_left(my_slot());
+        snprintf(buf, sizeof(buf), left ? "TRY %d/%d" : "NO TRIES", DAILY_TRIES - left + 1, DAILY_TRIES);
+        button(R_LEFT, buf, false, left ? C_CYAN : C_GREY);
+        button(R_RIGHT, "DAILY", true, C_GOLD);
+        const float best = daily_best(my_slot());
+        if (best >= 0.0f) {
+            char pb[24];
+            event_format(ev, best, pb, sizeof(pb));
+            snprintf(buf, sizeof(buf), "BEST TODAY %s", pb);
+            gfx_text_c(240, 286, buf, 2, C_GOLD);
+        }
     } else {
         button(R_LEFT, "RETRY", false, C_CYAN);
         button(R_RIGHT, "EVENTS", true, C_GREEN);
@@ -1701,6 +1778,73 @@ static void render_settings(void)
     snprintf(buf, sizeof(buf), "V%s", esp_app_get_description()->version);
     set_card(SET_ABOUT, "ABOUT", buf, C_GREY, C_GREY, true);
     button(R_BACK_LOW, "BACK", false, C_GREY);
+}
+
+static void render_daily(void)
+{
+    char buf[48], perf[24];
+    background();
+    gfx_text_c(240, 14, "DAILY CHALLENGE", 3, C_GOLD);
+    online_daily_t dc;
+    if (!online_daily(&dc)) {
+        gfx_text_c(240, 150, "SYNC ONLINE TO GET", 3, C_WHITE);
+        gfx_text_c(240, 186, "TODAY'S CHALLENGE", 3, C_WHITE);
+        gfx_text_c(240, 240, "ONE EVENT A DAY FOR EVERYONE,", 2, C_GREY);
+        gfx_text_c(240, 264, "3 TRIES, A WORLD LEADERBOARD", 2, C_GREY);
+        button((rect_t){40, 404, 190, 52}, "BACK", false, C_GREY);
+        button((rect_t){250, 404, 190, 52}, "ONLINE", true, C_CYAN);
+        return;
+    }
+    const event_def_t *ev = g_events[dc.ev];
+    gfx_text_c(240, 52, ev->name, 4, C_WHITE);
+    static const char *const twist_line[3] = {"NORMAL RULES", "TURBO: EVERYTHING 20% FASTER", "MIRROR: LEFT AND RIGHT SWAPPED"};
+    gfx_text_c(240, 94, twist_line[dc.twist], 2, dc.twist == TWIST_TURBO ? C_ORANGE : dc.twist == TWIST_MIRROR ? C_CYAN : C_GREY);
+
+    /* you: tries, best today, streak */
+    const int slot = player_active_index();
+    const player_t *me_p = player_active();
+    gfx_fill_rect(24, 120, 432, 74, C_DARK);
+    if (me_p) {
+        flag_draw(me_p->country, 36, 130, 42, 28, 1.5f, A.t * 5.0f);
+        gfx_text(90, 132, me_p->name, 3, C_WHITE);
+        const int left = daily_tries_left(slot);
+        snprintf(buf, sizeof(buf), "TRIES LEFT %d/%d", left, DAILY_TRIES);
+        gfx_text(444 - gfx_text_width(buf, 2), 132, buf, 2, left ? C_GREEN : C_RED);
+        const float best = daily_best(slot);
+        if (best >= 0.0f) {
+            event_format(ev, best, perf, sizeof(perf));
+            snprintf(buf, sizeof(buf), "BEST TODAY %s", perf);
+        } else {
+            snprintf(buf, sizeof(buf), "NO RESULT YET");
+        }
+        gfx_text(36, 168, buf, 2, C_GOLD);
+    }
+    const int streak = daily_streak();
+    if (streak > 0) {
+        snprintf(buf, sizeof(buf), "STREAK %d DAY%s", streak, streak == 1 ? "" : "S");
+        gfx_text(444 - gfx_text_width(buf, 2), 168, buf, 2, C_ORANGE);
+    }
+
+    /* today's leaders at the last sync */
+    gfx_text_c(240, 208, "TODAY'S TOP (LAST SYNC)", 2, C_CYAN);
+    if (dc.n == 0) {
+        gfx_text_c(240, 250, "NOBODY YET - BE THE FIRST!", 2, C_GREY);
+    }
+    for (int i = 0; i < dc.n; i++) {
+        const int y = 236 + i * 30;
+        event_format(ev, dc.top[i].perf, perf, sizeof(perf));
+        snprintf(buf, sizeof(buf), "%d. %-8s %s", i + 1, dc.top[i].tag, perf);
+        for (int c = 0; c < g_country_count; c++) {
+            if (!strcmp(g_countries[c].code, dc.top[i].cc)) {
+                flag_draw(c, 60, y, 24, 16, 0.0f, 0.0f);
+            }
+        }
+        gfx_text(94, y, buf, 2, i == 0 ? C_GOLD : C_WHITE);
+    }
+    gfx_text_c(240, 384, "BEST TRY GOES UP AT THE NEXT SYNC", 2, C_GREY);
+    button((rect_t){40, 404, 190, 52}, "BACK", false, C_GREY);
+    const bool can = me_p && daily_tries_left(slot) > 0;
+    button((rect_t){250, 404, 190, 52}, can ? "PLAY" : "DONE TODAY", can, C_GREEN);
 }
 
 static void render_about(void)
@@ -2060,6 +2204,7 @@ static void render(void)
     case SC_STANDINGS: render_standings(); break;
     case SC_ABOUT:    render_about(); break;
     case SC_QR:       render_qr(); break;
+    case SC_DAILY:    render_daily(); break;
     }
     if (A.touching && A.sc != SC_PLAY && A.sc != SC_REPLAY) {
         gfx_ring_alpha((float)A.in.tx, (float)A.in.ty, 20.0f, 3.0f, C_WHITE, 200);
@@ -2097,6 +2242,7 @@ void app_run(void)
     memset(&A, 0, sizeof(A));
     A.jog_x = -40;
     players_init();
+    daily_init();
     online_init();
     ghost_init();
     bright_load();

@@ -25,6 +25,7 @@
 #include "players.h"
 #include "online.h"
 #include "ghost.h"
+#include "daily.h"
 
 static const char *TAG = "online";
 
@@ -65,9 +66,16 @@ typedef struct {
     uint32_t magic, fetched;
     uint8_t n;
     lb_event_t ev[EV_COUNT];
+    struct {
+        uint32_t day;            /* UTC day number, 0 = none */
+        char ev[8];              /* event key */
+        uint8_t twist;           /* twist_t */
+        uint8_t n;
+        rec_t top[5];            /* today's leaders at the last sync */
+    } daily;
 } lb_cache_t;
 
-#define LB_MAGIC 0x4C424331u   /* "LBC1" */
+#define LB_MAGIC 0x4C424332u   /* "LBC2": + daily challenge */
 
 /* ---------- state ---------- */
 
@@ -504,6 +512,23 @@ static bool parse_reply(lb_cache_t *c)
             }
             continue;
         }
+        if (line[0] == 'D' && line[1] == ' ') {
+            /* D <day> <ev> <twist> <seconds to the next one>: today's challenge */
+            unsigned long day;
+            char dev[12], tw[12];
+            if (sscanf(line, "D %lu %11s %11s", &day, dev, tw) == 3) {
+                c->daily.day = (uint32_t)day;
+                snprintf(c->daily.ev, sizeof(c->daily.ev), "%.7s", dev);
+                c->daily.twist = !strcmp(tw, "TURBO") ? TWIST_TURBO : !strcmp(tw, "MIRROR") ? TWIST_MIRROR : TWIST_NONE;
+            }
+            continue;
+        }
+        if (line[0] == 'D' && line[1] == 'T') {
+            if (sscanf(line, "DT %15s %15s %15s", a, b, d) == 3 && c->daily.n < 5) {
+                add_rec(&c->daily.top[c->daily.n++], a, b, d);
+            }
+            continue;
+        }
         if (line[0] == 'E' && sscanf(line, "E %7s %15s", a, b) == 2 && c->n < EV_COUNT) {
             e = &c->ev[c->n++];
             snprintf(e->key, sizeof(e->key), "%.7s", a);
@@ -665,6 +690,14 @@ static bool do_sync(void)
                             g_countries[e->country].code, (long)e->pts);
         }
     }
+    /* today's daily challenge results */
+    if (O.cache_ok && O.cache->daily.day) {
+        for (int i = 0; i < EV_COUNT; i++) {
+            if (g_events[i] && g_events[i]->key && !strcmp(g_events[i]->key, O.cache->daily.ev)) {
+                len += daily_upload_lines(body + len, BODY_MAX - len - 1, O.cache->daily.ev, g_events[i]->rules);
+            }
+        }
+    }
     /* PB ghosts that haven't been uploaded yet */
     len += ghost_upload_lines(body + len, BODY_MAX - len - 1);
     uint8_t key[32], mac[32];
@@ -703,6 +736,7 @@ static bool do_sync(void)
     }
     memcpy(O.cache, fresh, sizeof(*fresh));
     O.cache_ok = true;
+    daily_set_day(fresh->daily.day);
     O.last_sync = now;
     save_net();
     O.msg = "SYNCED!";
@@ -845,6 +879,32 @@ static bool do_update(void)
     save_net();
     O.msg = "UPDATED! RESTARTING...";
     O.prog = 1.0f;
+    return true;
+}
+
+bool online_daily(online_daily_t *out)
+{
+    if (!O.cache_ok || !O.cache->daily.day) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    out->ev = -1;
+    for (int i = 0; i < EV_COUNT; i++) {
+        if (g_events[i] && g_events[i]->key && !strcmp(g_events[i]->key, O.cache->daily.ev)) {
+            out->ev = i;
+        }
+    }
+    if (out->ev < 0) {
+        return false;   /* an event this firmware doesn't have */
+    }
+    out->day = O.cache->daily.day;
+    out->twist = O.cache->daily.twist;
+    out->n = O.cache->daily.n;
+    for (int i = 0; i < out->n; i++) {
+        out->top[i].perf = O.cache->daily.top[i].perf;
+        snprintf(out->top[i].tag, sizeof(out->top[i].tag), "%s", O.cache->daily.top[i].tag);
+        snprintf(out->top[i].cc, sizeof(out->top[i].cc), "%s", O.cache->daily.top[i].cc);
+    }
     return true;
 }
 
