@@ -31,7 +31,7 @@ static const char *TAG = "online";
 #define ONLINE_API ""
 #endif
 
-#define CONNECT_TIMEOUT_MS 15000
+#define CONNECT_TIMEOUT_MS 25000
 #define HTTP_TIMEOUT_MS    10000
 #define RESP_MAX           6144
 #define POW_BITS           18
@@ -252,12 +252,30 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         const wifi_event_sta_disconnected_t *d = data;
         O.disc_reason = d ? d->reason : 0;
         ESP_LOGW(TAG, "wifi disconnected, reason %u (try %d)", O.disc_reason, O.retries);
-        if (O.retries++ < 3 && !O.cancel) {
+        /* a sleeping hotspot ("not found") needs a few seconds to wake: try longer */
+        const int tries = O.disc_reason == WIFI_REASON_NO_AP_FOUND ? 6 : 3;
+        if (O.retries++ < tries && !O.cancel) {
             esp_wifi_connect();
         } else {
             xEventGroupSetBits(O.eg, BIT_FAIL);
         }
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        /* Phone / PC hotspots (Windows Mobile Hotspot especially) often hand out no
+         * usable DNS server. Keep the router's, add public ones behind it. */
+        const ip_event_got_ip_t *g = data;
+        esp_netif_dns_info_t dns = {0};
+        esp_netif_get_dns_info(O.netif, ESP_NETIF_DNS_MAIN, &dns);
+        if (dns.ip.u_addr.ip4.addr == 0 && g) {
+            dns.ip.type = ESP_IPADDR_TYPE_V4;
+            dns.ip.u_addr.ip4.addr = g->ip_info.gw.addr;   /* most routers answer DNS themselves */
+            esp_netif_set_dns_info(O.netif, ESP_NETIF_DNS_MAIN, &dns);
+        }
+        ESP_LOGI(TAG, "dns main " IPSTR, IP2STR(&dns.ip.u_addr.ip4));
+        esp_netif_dns_info_t b = {.ip = {.type = ESP_IPADDR_TYPE_V4}};
+        b.ip.u_addr.ip4.addr = ESP_IP4TOADDR(1, 1, 1, 1);
+        esp_netif_set_dns_info(O.netif, ESP_NETIF_DNS_BACKUP, &b);
+        b.ip.u_addr.ip4.addr = ESP_IP4TOADDR(8, 8, 8, 8);
+        esp_netif_set_dns_info(O.netif, ESP_NETIF_DNS_FALLBACK, &b);
         xEventGroupSetBits(O.eg, BIT_UP);
     }
 }
