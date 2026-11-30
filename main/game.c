@@ -1431,6 +1431,11 @@ static float kayak_result(void)
     return G.me.fin;
 }
 
+static float kayak_gap(void)
+{
+    return (G.me.fin >= 0.0f && G.cpu.fin >= 0.0f) ? fabsf(G.me.fin - G.cpu.fin) : -1.0f;
+}
+
 static int kayak_place(void)
 {
     return G.winner == 1 ? 1 : 2;
@@ -1470,4 +1475,5 @@ const event_def_t ev_kayak = {
     .render = render,
     .result = kayak_result,
     .place = kayak_place,
+    .gap = kayak_gap,
 };

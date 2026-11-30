@@ -227,7 +227,7 @@ async function sync(req, env) {
     const [tagRaw, cc, trS, gearS, danceS, streakS] = line.trim().split(/\s+/);
     const tag = cleanTag(tagRaw || "");
     const tr = parseInt(trS, 16), gear = parseInt(gearS, 10), dance = parseInt(danceS, 10), streak = parseInt(streakS, 10);
-    if (!tag || !REGION_OF[cc] || !(tr >= 0 && tr < 2 ** 24) || !(gear >= 0 && gear < 64) ||
+    if (!tag || !REGION_OF[cc] || !(tr >= 0 && tr < 2 ** 26) || !(gear >= 0 && gear < 64) ||
         !(dance >= 0 && dance < 8) || !(streak >= 0 && streak < 100000)) continue;
     await env.DB.prepare(
       `INSERT INTO athletes (device, tag, cc, trophies, gear, dance, streak, at) VALUES (?,?,?,?,?,?,?,?)

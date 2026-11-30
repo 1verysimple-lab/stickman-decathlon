@@ -26,6 +26,10 @@ void rewind_attempt_done(bool best);
  *  instead of at the very last frame (which is the post-race screen). */
 void rewind_mark_finish(void);
 
+/** Races: put the event back exactly as it was when you crossed the line (for a
+ *  photo finish). False if there's no marked finish in the recording. */
+bool rewind_show_finish(void);
+
 /** Is there anything to replay? */
 bool rewind_available(void);
 /** Start playing back at `speed` (0.5 = half speed). */

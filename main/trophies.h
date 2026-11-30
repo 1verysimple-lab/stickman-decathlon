@@ -28,6 +28,7 @@ typedef enum {
     TR_STREAK_3,
     TR_STREAK_7,
     TR_PARTY,          /* win a hot-seat event */
+    TR_CHAMPION,       /* win a knockout tournament */
     TR_COUNT
 } trophy_id_t;
 

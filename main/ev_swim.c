@@ -562,6 +562,22 @@ static float result(void)
     return W.dq ? -1.0f : W.me.fin;
 }
 
+
+/* photo finish: seconds between you and the nearest rival at the line */
+static float gap(void)
+{
+    if (W.me.fin < 0.0f) {
+        return -1.0f;
+    }
+    float g = -1.0f;
+    for (int i = 0; i < NRIVAL; i++) {
+        if (W.rv[i].fin >= 0.0f && (g < 0.0f || fabsf(W.rv[i].fin - W.me.fin) < g)) {
+            g = fabsf(W.rv[i].fin - W.me.fin);
+        }
+    }
+    return g;
+}
+
 static int place(void)
 {
     if (W.me.fin < 0.0f) {
@@ -590,4 +606,5 @@ const event_def_t ev_swim = {
     .render = render,
     .result = result,
     .place = place,
+    .gap = gap,
 };

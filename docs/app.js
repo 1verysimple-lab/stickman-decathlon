@@ -41,6 +41,7 @@ const TROPHIES = [
   ["DECATHLETE", "Finish a decathlon", 0], ["8000 CLUB", "8000 decathlon points", 1], ["9000 CLUB", "9000 decathlon points", 2],
   ["ALL-ROUNDER", "A result in all 10 events", 1], ["TURBO CHARGED", "Finish a TURBO daily", 0],
   ["ON A ROLL", "3-day daily streak", 1], ["IRON WILL", "7-day daily streak", 2], ["PARTY ANIMAL", "Win a hot-seat event", 0],
+  ["CHAMPION", "Win a knockout tournament", 2],
 ];
 const GEAR = ["Shades", "Cape", "Rainbow ribbon", "Gold headband", "Crown"];
 const DANCES = ["Classic", "Windmill", "Jumping jacks", "Robot"];

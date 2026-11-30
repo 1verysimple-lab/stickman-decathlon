@@ -653,6 +653,22 @@ static float result(void)
     return D.dq ? -1.0f : D.me.fin;
 }
 
+
+/* photo finish: seconds between you and the nearest rival at the line */
+static float gap(void)
+{
+    if (D.me.fin < 0.0f) {
+        return -1.0f;
+    }
+    float g = -1.0f;
+    for (int i = 0; i < NRIVAL; i++) {
+        if (D.rv[i].fin >= 0.0f && (g < 0.0f || fabsf(D.rv[i].fin - D.me.fin) < g)) {
+            g = fabsf(D.rv[i].fin - D.me.fin);
+        }
+    }
+    return g;
+}
+
 static int place(void)
 {
     if (D.me.fin < 0.0f) {
@@ -673,5 +689,5 @@ const event_def_t ev_dash100 = {
     .name = "100 M DASH",
     .how = {"SHAKE THE BOARD", "AS FAST AS YOU CAN", "STAY STILL ON SET", NULL},
     .lower_better = true, .unit = "S", .pts_zero = 22.0f, .pts_ref = 10.6f,
-    .start = start_100, .update = update, .render = render, .result = result, .place = place,
+    .start = start_100, .update = update, .render = render, .result = result, .place = place, .gap = gap,
 };

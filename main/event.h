@@ -35,6 +35,7 @@ typedef struct {
     void (*render)(void);                             /* called per screen strip */
     float (*result)(void);                            /* performance, < 0 = foul / DNF */
     int (*place)(void);                               /* races: 1 = won; NULL for other events */
+    float (*gap)(void);                               /* races: seconds to the nearest rival at the line, < 0 = n/a */
     /* replays (rewind.c): the event's whole state, copied every frame */
     void *state;
     size_t state_size;

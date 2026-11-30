@@ -37,6 +37,7 @@ const trophy_def_t g_trophies[TR_COUNT] = {
     [TR_STREAK_3]     = {"ON A ROLL",       "3-DAY DAILY STREAK", 1},
     [TR_STREAK_7]     = {"IRON WILL",       "7-DAY DAILY STREAK", 2},
     [TR_PARTY]        = {"PARTY ANIMAL",    "WIN A HOT-SEAT EVENT", 0},
+    [TR_CHAMPION]     = {"CHAMPION",        "WIN A KNOCKOUT", 2},
 };
 
 const gear_def_t g_gear[GEAR_COUNT] = {

@@ -41,6 +41,8 @@
 #include "qr_board.h"
 #include "daily.h"
 #include "trophies.h"
+#include "music.h"
+#include "esp_random.h"
 
 static const char *TAG = "app";
 
@@ -64,7 +66,7 @@ typedef enum {
     SC_MENU, SC_EVENTS, SC_INTRO, SC_PLAY, SC_RESULT, SC_SUMMARY, SC_RECORDS, SC_SETTINGS,
     SC_PLAYERS, SC_NAME, SC_COUNTRY, SC_CARD, SC_REPLAY,
     SC_ONLINE, SC_WIFI_LIST, SC_WIFI_PASS,
-    SC_LINEUP, SC_STANDINGS, SC_ABOUT, SC_QR, SC_DAILY, SC_TROPHY,
+    SC_LINEUP, SC_STANDINGS, SC_ABOUT, SC_QR, SC_DAILY, SC_TROPHY, SC_PHOTO, SC_TSETUP, SC_BRACKET, SC_CHAMPION,
 } scene_t;
 
 #define LU_MAX 4   /* athletes in one hot-seat session */
@@ -117,6 +119,8 @@ static struct {
     bool paused;             /* single events: hold the AI button to pause */
     float pop_t;             /* how long the current trophy popup has shown (-1 = new) */
     int troom_page;          /* trophy room: 0 = gear, 1.. = trophies */
+    float photo_gap;         /* photo finish: margin to the nearest rival */
+    bool photo_won;
     float boot_hold;         /* how long the AI button has been held */
     int twist;               /* its twist (twist_t) */
     int chip_dir;            /* which arrow was tapped: -1 / +1 */
@@ -127,6 +131,9 @@ static struct {
     bool show_pass;
     struct { float x, y, vx, vy, rot; uint16_t c; } conf[40];   /* card confetti */
 } A;
+
+static void draw_card(int i, bool hilite, bool tools);
+static void cup(int x, int y, uint16_t c);
 
 /* the athlete whose turn it is (outside a session: the active one) */
 static const player_t *me(void)
@@ -225,12 +232,14 @@ static void bright_apply(bool save)
 
 static void bright_load(void)
 {
-    uint8_t b = 0;
+    uint8_t b = 0, m = 1;
     nvs_handle_t h;
     if (nvs_open("deca", NVS_READONLY, &h) == ESP_OK) {
         nvs_get_u8(h, "bright", &b);
+        nvs_get_u8(h, "music", &m);
         nvs_close(h);
     }
+    music_enable(m != 0);
     A.bright = b < 3 ? b : 0;
     bright_apply(false);
 }
@@ -306,6 +315,19 @@ static void click(void)
     audio_tone(880.0f, 990.0f, 40, 0.35f);
 }
 
+/* screens with the menu theme playing */
+static bool music_scene(scene_t sc)
+{
+    switch (sc) {
+    case SC_MENU: case SC_EVENTS: case SC_RECORDS: case SC_SETTINGS: case SC_PLAYERS: case SC_LINEUP:
+    case SC_ABOUT: case SC_QR: case SC_DAILY: case SC_TROPHY: case SC_TSETUP: case SC_BRACKET:
+    case SC_ONLINE: case SC_WIFI_LIST: case SC_WIFI_PASS:
+        return true;
+    default:
+        return false;
+    }
+}
+
 static void go(scene_t sc)
 {
     A.paused = false;
@@ -314,11 +336,15 @@ static void go(scene_t sc)
     A.confirm_reset = false;
     A.confirm_del = -1;
     A.anthem = false;
-    audio_tune_stop();   /* scenes that want an anthem start it after go() */
+    if (!(music_playing() && music_scene(sc))) {
+        audio_tune_stop();   /* scenes that want an anthem start it after go() */
+        music_release();
+    }
 }
 
 static void play_my_anthem(float gain)
 {
+    music_release();
     if (my_country() < g_country_count) {
         country_anthem_play(my_country(), gain);
         A.anthem = true;
@@ -411,7 +437,7 @@ static void format_best(int ev, char *buf, int len)
 
 /* ---------- scenes: update ---------- */
 
-static const rect_t R_DECA = {40, 176, 190, 52}, R_EVENTS = {250, 176, 190, 52};
+static const rect_t R_DECA = {40, 176, 126, 52}, R_EVENTS = {177, 176, 126, 52}, R_KO = {314, 176, 126, 52};
 static const rect_t R_DAILY = {40, 296, 400, 46};
 static const rect_t R_PAUSE_GO = {90, 170, 300, 56}, R_PAUSE_AGAIN = {90, 240, 300, 56}, R_PAUSE_QUIT = {90, 310, 300, 56};
 static const char *const s_twist_short[3] = {"", "TURBO", "MIRROR"};
@@ -429,6 +455,94 @@ static void start_event(int ev)
     A.ev = ev;
     A.turn = 0;
     go(SC_INTRO);
+}
+
+/* ---------- knockout tournament ---------- */
+
+static struct {
+    bool on;
+    int n;                   /* entrants */
+    int8_t seed[PLAYER_MAX]; /* athlete slots in seed order */
+    int size;                /* bracket size: 2, 4 or 8 */
+    int8_t node[15];         /* heap: leaves size-1.. = entrants (-1 bye), inner = winner (-2 not played) */
+    int ev_mode;             /* -1 = a random event each match, else that event */
+    int match;               /* node being played, -1 none */
+    int last_ev;
+} T = {.ev_mode = -1, .match = -1, .last_ev = -1};
+
+static void t_build(void)
+{
+    T.size = T.n <= 2 ? 2 : T.n <= 4 ? 4 : 8;
+    static const int8_t order8[8] = {1, 8, 5, 4, 3, 6, 7, 2}, order4[4] = {1, 4, 3, 2}, order2[2] = {1, 2};
+    const int8_t *ord = T.size == 8 ? order8 : T.size == 4 ? order4 : order2;
+    for (int i = 0; i < 15; i++) {
+        T.node[i] = -2;
+    }
+    for (int k = 0; k < T.size; k++) {
+        T.node[T.size - 1 + k] = ord[k] <= T.n ? T.seed[ord[k] - 1] : -1;   /* empty seed = a bye */
+    }
+    T.match = -1;
+    T.last_ev = -1;
+}
+
+/* walk byes through, then the next match to play (deepest round, left first); -1 = all done */
+static int t_next(void)
+{
+    for (int i = T.size - 2; i >= 0; i--) {
+        const int a = T.node[2 * i + 1], b = T.node[2 * i + 2];
+        if (T.node[i] == -2 && a != -2 && b != -2 && (a == -1 || b == -1)) {
+            T.node[i] = a == -1 ? b : a;
+        }
+    }
+    int levels = 0;
+    for (int n = T.size; n > 1; n >>= 1) {
+        levels++;
+    }
+    for (int d = levels - 1; d >= 0; d--) {
+        for (int i = (1 << d) - 1; i <= (1 << (d + 1)) - 2; i++) {
+            if (T.node[i] == -2 && T.node[2 * i + 1] >= 0 && T.node[2 * i + 2] >= 0) {
+                return i;
+            }
+        }
+    }
+    return -1;
+}
+
+static bool t_is_final(int node)
+{
+    return node == 0;
+}
+
+static int t_pick_event(void)
+{
+    if (T.ev_mode >= 0) {
+        return T.ev_mode;
+    }
+    for (int tries = 0; tries < 20; tries++) {
+        const int e = (int)(esp_random() % EV_COUNT);
+        if (g_events[e] && e != T.last_ev) {
+            return e;
+        }
+    }
+    return EV_100M;
+}
+
+static void t_play(void)
+{
+    const int i = t_next();
+    if (i < 0) {
+        return;
+    }
+    T.match = i;
+    A.nlu = 2;
+    A.lu[0] = T.node[2 * i + 1];
+    A.lu[1] = T.node[2 * i + 2];
+    A.turn = 0;
+    A.deca = false;
+    A.daily = false;
+    const int ev = t_pick_event();
+    T.last_ev = ev;
+    start_event(ev);
 }
 
 /* the session's lineup is ready: off to the first event (or the list) */
@@ -675,7 +789,17 @@ static void finish_event(void)
     ESP_LOGI(TAG, "%s: %s perf %.2f -> %d pts (rank %d, place %d)", ev->name, my_name(), A.perf, A.pts, A.rank,
              A.place);
     check_trophies();
-    go(SC_RESULT);
+    /* a photo finish: the line, frozen, when it was that close */
+    const float gp = (ev->gap && A.perf > 0.0f) ? ev->gap() : -1.0f;
+    if (gp >= 0.0f && gp < 0.05f && rewind_show_finish()) {
+        A.photo_gap = gp;
+        A.photo_won = A.place == 1;
+        go(SC_PHOTO);
+        audio_play_pitch(SND_CLACK, 0.8f, 0.7f);   /* shutter */
+        board_vibrate(60);
+    } else {
+        go(SC_RESULT);
+    }
     /* a win or a record: your anthem (or the fanfare if you have no nation yet) */
     const bool glory = A.rank == 0 || A.place == 1;
     if (glory) {
@@ -696,10 +820,10 @@ static void finish_event(void)
 /* athlete screens */
 static const rect_t R_CHIP = {100, 128, 280, 40};
 static const rect_t R_BACK_LOW = {170, 418, 140, 48};   /* BACK at the bottom of the settings screens */
-enum { SET_SOUND, SET_BUZZ, SET_SCREEN, SET_BATT, SET_ONLINE, SET_QR, SET_ABOUT, SET_ROWS };
+enum { SET_SOUND, SET_MUSIC, SET_BUZZ, SET_SCREEN, SET_BATT, SET_ONLINE, SET_QR, SET_ABOUT, SET_ROWS };
 static rect_t set_row(int i)
 {
-    return (rect_t){20, 64 + i * 49, 440, 43};
+    return (rect_t){20, 62 + i * 44, 440, 40};
 }
 static const rect_t R_CHIP_PREV = {50, 128, 46, 40};   /* quick switch arrows */
 static const rect_t R_CHIP_NEXT = {384, 128, 46, 40};
@@ -892,6 +1016,7 @@ static void update(float dt)
 {
     A.t += dt;
     motion_set_mirror(A.sc == SC_PLAY && A.daily && A.twist == TWIST_MIRROR);   /* daily MIRROR */
+    music_update(music_scene(A.sc) && !A.anthem);
     {
         trophy_id_t t;
         int slot;
@@ -939,6 +1064,7 @@ static void update(float dt)
     case SC_MENU:
         A.nlu = 0;   /* no session: "me" is the active athlete */
         A.daily = false;
+        T.on = false;
         {
             static bool confirmed;
             if (!confirmed && A.t > 3.0f) {
@@ -959,6 +1085,11 @@ static void update(float dt)
         } else if (hit(R_DECA)) {
             click();
             open_lineup(true);
+        } else if (hit(R_KO)) {
+            click();
+            T.on = false;
+            T.n = 0;
+            go(SC_TSETUP);
         } else if (hit(R_EVENTS)) {
             click();
             open_lineup(false);
@@ -1004,7 +1135,7 @@ static void update(float dt)
         } else if (hit(R_LEFT) || A.in.btn_boot) {
             click();
             A.deca = false;
-            go(A.daily ? SC_DAILY : SC_MENU);
+            go(A.daily ? SC_DAILY : T.on ? SC_BRACKET : SC_MENU);
         }
         break;
 
@@ -1033,7 +1164,7 @@ static void update(float dt)
             } else if (hit(R_PAUSE_QUIT)) {
                 click();
                 A.paused = false;
-                go(A.nlu > 1 ? SC_MENU : SC_EVENTS);
+                go(T.on ? SC_BRACKET : A.nlu > 1 ? SC_MENU : SC_EVENTS);
             }
             break;
         }
@@ -1079,7 +1210,7 @@ static void update(float dt)
             } else if (hit(R_LEFT)) {
                 click();
                 A.deca = false;
-                go(SC_MENU);
+                go(T.on ? SC_BRACKET : SC_MENU);   /* a knockout match can be replayed later */
             }
         } else if (A.deca) {
             if (hit(R_RIGHT) || A.in.btn_ai) {
@@ -1116,6 +1247,26 @@ static void update(float dt)
 
     case SC_STANDINGS:
         if (A.t < 0.6f) {
+            break;
+        }
+        if (T.on && T.match >= 0) {
+            if (hit((rect_t){140, 404, 200, 52}) || A.in.btn_ai || A.in.btn_boot) {
+                click();
+                T.node[T.match] = A.lu[A.order[0]];   /* the winner goes through */
+                T.match = -1;
+                if (t_next() < 0 && T.node[0] >= 0) {
+                    /* that was the final */
+                    A.nlu = 1;
+                    A.lu[0] = T.node[0];
+                    A.turn = 0;
+                    trophy_award(T.node[0], TR_CHAMPION);
+                    go(SC_CHAMPION);
+                    audio_play(SND_CHEER, 0.6f);
+                    play_my_anthem(0.6f);
+                } else {
+                    go(SC_BRACKET);
+                }
+            }
             break;
         }
         if (A.deca) {
@@ -1293,6 +1444,7 @@ static void update(float dt)
         A.car_pos += (A.edit_country - A.car_pos) * fminf(1.0f, dt * 12.0f);
         A.car_rest += dt;
         if (A.car_rest > 0.6f && A.car_rest - dt <= 0.6f) {
+            music_release();
             country_anthem_play(A.edit_country, 0.45f);   /* preview */
         }
         if (hit((rect_t){40, 404, 190, 52}) || A.in.btn_boot) {
@@ -1331,6 +1483,16 @@ static void update(float dt)
                 audio_enable(!audio_enabled());
                 kayak_save_prefs();
                 break;
+            case SET_MUSIC: {
+                music_enable(!music_enabled());
+                nvs_handle_t h;
+                if (nvs_open("deca", NVS_READWRITE, &h) == ESP_OK) {
+                    nvs_set_u8(h, "music", music_enabled());
+                    nvs_commit(h);
+                    nvs_close(h);
+                }
+                break;
+            }
             case SET_BUZZ:
                 board_haptics_enable(!board_haptics_enabled());
                 kayak_save_prefs();
@@ -1357,6 +1519,73 @@ static void update(float dt)
         }
         if (A.sc == SC_SETTINGS && (hit(R_BACK_LOW) || A.in.btn_boot)) {
             click();
+            go(SC_MENU);
+        }
+        break;
+
+    case SC_PHOTO:
+        if (A.t > 3.0f || (A.t > 0.8f && (A.in.tap || A.in.btn_ai || A.in.btn_boot))) {
+            go(SC_RESULT);
+            A.t = 0.6f;
+        }
+        break;
+
+    case SC_TSETUP:
+        for (int i = 0; i < PLAYER_MAX; i++) {
+            if (!hit(athlete_card(i)) || !player_get(i)->name[0]) {
+                continue;
+            }
+            int pos = -1;
+            for (int k = 0; k < T.n; k++) {
+                if (T.seed[k] == i) {
+                    pos = k;
+                }
+            }
+            if (pos >= 0) {
+                for (int k = pos; k < T.n - 1; k++) {
+                    T.seed[k] = T.seed[k + 1];
+                }
+                T.n--;
+                audio_tone(600.0f, 380.0f, 60, 0.35f);
+            } else if (T.n < PLAYER_MAX) {
+                T.seed[T.n++] = (int8_t)i;
+                audio_play_pitch(SND_BELL, 0.4f, 1.0f + 0.08f * T.n);
+            }
+            board_vibrate(15);
+        }
+        if (hit((rect_t){150, 404, 180, 52})) {
+            click();
+            /* RANDOM, then each event */
+            do {
+                T.ev_mode = T.ev_mode + 1 >= EV_COUNT ? -1 : T.ev_mode + 1;
+            } while (T.ev_mode >= 0 && !g_events[T.ev_mode]);
+        } else if (hit((rect_t){336, 404, 120, 52}) && T.n >= 2) {
+            click();
+            T.on = true;
+            t_build();
+            go(SC_BRACKET);
+            audio_play(SND_WHISTLE, 0.5f);
+        } else if (hit((rect_t){24, 404, 120, 52}) || A.in.btn_boot) {
+            click();
+            go(SC_MENU);
+        }
+        break;
+
+    case SC_BRACKET:
+        if (hit((rect_t){316, 404, 140, 52}) || A.in.btn_ai) {
+            click();
+            t_play();
+        } else if (hit((rect_t){24, 404, 140, 52}) || A.in.btn_boot) {
+            click();
+            T.on = false;
+            go(SC_MENU);
+        }
+        break;
+
+    case SC_CHAMPION:
+        if (A.t > 1.5f && (hit((rect_t){140, 404, 200, 52}) || A.in.btn_boot)) {
+            click();
+            T.on = false;
             go(SC_MENU);
         }
         break;
@@ -1571,6 +1800,7 @@ static void render_menu(void)
     }
     button(R_DECA, "DECATHLON", true, C_YELLOW);
     button(R_EVENTS, "EVENTS", false, C_CYAN);
+    button(R_KO, "KNOCKOUT", false, C_ORANGE);
     button(R_RECORDS, "RECORDS", false, C_CYAN);
     button(R_TROPHY, "TROPHIES", false, C_GOLD);
     button(R_SETTINGS, "SETTINGS", false, C_CYAN);
@@ -1853,7 +2083,12 @@ static void render_standings(void)
             gfx_text(432 - gfx_text_width(buf, 2), y + 31, buf, 2, C_GREY);
         }
     }
-    if (A.deca) {
+    if (T.on && T.match >= 0) {
+        const player_t *wp2 = lu_player(A.order[0]);
+        snprintf(buf, sizeof(buf), "%s GOES THROUGH!", wp2 ? wp2->name : "?");
+        gfx_text_c(240, 380, buf, 2, C_GOLD);
+        button((rect_t){140, 404, 200, 52}, T.node[0] == -2 && t_is_final(T.match) ? "CHAMPION >" : "BRACKET >", true, C_ORANGE);
+    } else if (A.deca) {
         button((rect_t){40, 404, 190, 52}, "QUIT", false, C_GREY);
         button((rect_t){250, 404, 190, 52}, next_event(A.ev) >= 0 ? "NEXT EVENT" : "FINISH", true, C_GREEN);
     } else {
@@ -1999,6 +2234,8 @@ static void render_settings(void)
 
     set_card(SET_SOUND, "SOUND", "", C_GREEN, C_WHITE, false);
     set_switch(SET_SOUND, audio_enabled());
+    set_card(SET_MUSIC, "MUSIC", "", C_GREEN, C_WHITE, false);
+    set_switch(SET_MUSIC, music_enabled());
     set_card(SET_BUZZ, "BUZZ", "", C_GREEN, C_WHITE, false);
     set_switch(SET_BUZZ, board_haptics_enabled());
     static const char *const bright[3] = {"HIGH", "MEDIUM", "LOW"};
@@ -2028,6 +2265,133 @@ static void render_settings(void)
     snprintf(buf, sizeof(buf), "V%s", esp_app_get_description()->version);
     set_card(SET_ABOUT, "ABOUT", buf, C_GREY, C_GREY, true);
     button(R_BACK_LOW, "BACK", false, C_GREY);
+}
+
+static void render_photo(void)
+{
+    char buf[40];
+    g_events[A.ev]->render();
+    /* an old photo: warm tint, letterbox, a flash at the start */
+    gfx_fill_rect_alpha(0, 0, LCD_W, LCD_H, RGB(255, 210, 140), 70);
+    gfx_fill_rect(0, 0, LCD_W, 58, C_BLACK);
+    gfx_fill_rect(0, LCD_H - 70, LCD_W, 70, C_BLACK);
+    gfx_text_c(240, 14, "PHOTO FINISH", 4, C_WHITE);
+    if (A.photo_gap < 0.005f) {
+        snprintf(buf, sizeof(buf), "DEAD HEAT!");
+    } else {
+        snprintf(buf, sizeof(buf), "%s BY %.3f S", A.photo_won ? "WON" : "LOST", A.photo_gap);
+    }
+    gfx_text_c(240, LCD_H - 52, buf, 3, A.photo_won ? C_GOLD : C_ORANGE);
+    if (A.t < 0.18f) {
+        gfx_fill_rect_alpha(0, 0, LCD_W, LCD_H, C_WHITE, (uint8_t)(255 * (1.0f - A.t / 0.18f)));
+    }
+}
+
+static void render_tsetup(void)
+{
+    char buf[32];
+    background();
+    gfx_text_c(240, 12, "KNOCKOUT", 4, C_ORANGE);
+    gfx_text_c(240, 46, T.n < 2 ? "TAP 2 TO 8 ATHLETES (SEED ORDER)" : "TAP TO ADD OR REMOVE", 2, C_CYAN);
+    for (int i = 0; i < PLAYER_MAX; i++) {
+        int pos = -1;
+        for (int k = 0; k < T.n; k++) {
+            if (T.seed[k] == i) {
+                pos = k;
+            }
+        }
+        draw_card(i, pos >= 0, false);
+        if (pos >= 0) {
+            const rect_t r = athlete_card(i);
+            snprintf(buf, sizeof(buf), "%d", pos + 1);
+            gfx_fill_circle(r.x + r.w - 26, r.y + 52, 16, C_ORANGE);
+            gfx_text_c(r.x + r.w - 26, r.y + 45, buf, 2, C_BLACK);
+        }
+    }
+    button((rect_t){24, 404, 120, 52}, "BACK", false, C_GREY);
+    button((rect_t){150, 404, 180, 52}, T.ev_mode < 0 ? "RANDOM EVENTS" : s_ev_names[T.ev_mode], false, C_CYAN);
+    snprintf(buf, sizeof(buf), "START %d", T.n);
+    button((rect_t){336, 404, 120, 52}, T.n >= 2 ? buf : "START", T.n >= 2, C_GREEN);
+}
+
+/* one name in the bracket: flag + name, a bye, or still to come */
+static void t_name(int x, int y, int slot, bool won)
+{
+    if (slot == -2) {
+        gfx_text(x, y, "?", 2, C_GREY);
+        return;
+    }
+    if (slot == -1) {
+        gfx_text(x, y, "BYE", 2, RGB(80, 88, 110));
+        return;
+    }
+    const player_t *pl = player_get(slot);
+    flag_draw(pl->country, x, y + 1, 18, 12, 0.0f, 0.0f);
+    gfx_text(x + 22, y, pl->name, 2, won ? C_GOLD : C_WHITE);
+}
+
+static void render_bracket(void)
+{
+    char buf[48];
+    background();
+    gfx_text(16, 12, "KNOCKOUT", 3, C_ORANGE);
+    gfx_text(LCD_W - 16 - gfx_text_width(T.ev_mode < 0 ? "RANDOM EVENTS" : s_ev_names[T.ev_mode], 2), 18,
+             T.ev_mode < 0 ? "RANDOM EVENTS" : s_ev_names[T.ev_mode], 2, C_CYAN);
+    int levels = 0;
+    for (int n = T.size; n > 1; n >>= 1) {
+        levels++;
+    }
+    const int top = 50, H = 290, colw = 460 / levels;
+    const int next = t_next();
+    for (int d = levels - 1; d >= 0; d--) {
+        const int col = levels - 1 - d;
+        const int per = 1 << d;
+        for (int j = 0; j < per; j++) {
+            const int i = per - 1 + j;
+            const int span = H / per, cy = top + j * span + span / 2;
+            const int x = 10 + col * colw, w = colw - 10;
+            const bool live = i == next;
+            gfx_fill_rect(x, cy - 26, w, 52, live ? RGB(60, 40, 20) : C_DARK);
+            gfx_fill_rect(x, cy - 26, 4, 52, live ? C_ORANGE : i == 0 ? C_GOLD : C_CYAN);
+            const int a = T.node[2 * i + 1], b = T.node[2 * i + 2];
+            t_name(x + 10, cy - 21, a, T.node[i] >= 0 && T.node[i] == a);
+            t_name(x + 10, cy + 5, b, T.node[i] >= 0 && T.node[i] == b);
+            if (d > 0) {
+                gfx_fill_rect(x + w, cy - 1, 10, 2, C_GREY);   /* towards the next round */
+            }
+        }
+    }
+    /* what's next */
+    if (next >= 0) {
+        const player_t *pa = player_get(T.node[2 * next + 1]), *pb = player_get(T.node[2 * next + 2]);
+        snprintf(buf, sizeof(buf), "%s VS %s", pa->name, pb->name);
+        gfx_text_c(240, 352, next == 0 ? "THE FINAL" : levels > 1 && next <= 2 && T.size > 2 ? "SEMI-FINAL" : "NEXT MATCH", 2,
+                   next == 0 ? C_GOLD : C_ORANGE);
+        gfx_text_c(240, 374, buf, 2, C_WHITE);
+    }
+    button((rect_t){24, 404, 140, 52}, "QUIT", false, C_GREY);
+    button((rect_t){316, 404, 140, 52}, "PLAY", next >= 0, C_GREEN);
+}
+
+static void render_champion(void)
+{
+    background();
+    const int slot = T.node[0];
+    const player_t *pl = slot >= 0 ? player_get(slot) : NULL;
+    gfx_text_c(240, 16, "KNOCKOUT CHAMPION", 3, C_GOLD);
+    if (pl) {
+        flag_draw(pl->country, 90, 64, 300, 180, 6.0f, A.t * 6.0f);
+        gfx_text_c(240, 262, pl->name, 5, C_WHITE);
+        cup(240, 340, RGB(255, 200, 40));
+        uint16_t body, band;
+        player_look(&body, &band);
+        stick_pose_t p;
+        stick_pose_celebrate(&p, A.t);
+        stick_shadow(390, 392, 0.8f);
+        stick_style(band, NULL);
+        stick_draw(390, 392, 0.8f, &p, body, C_WHITE);
+    }
+    button((rect_t){140, 404, 200, 52}, "MENU", A.t > 1.5f, C_GREEN);
 }
 
 static uint16_t tier_col(int tier)
@@ -2575,6 +2939,10 @@ static void render(void)
     case SC_QR:       render_qr(); break;
     case SC_DAILY:    render_daily(); break;
     case SC_TROPHY:   render_trophy(); break;
+    case SC_PHOTO:    render_photo(); break;
+    case SC_TSETUP:   render_tsetup(); break;
+    case SC_BRACKET:  render_bracket(); break;
+    case SC_CHAMPION: render_champion(); break;
     }
     if (A.touching && A.sc != SC_PLAY && A.sc != SC_REPLAY) {
         gfx_ring_alpha((float)A.in.tx, (float)A.in.ty, 20.0f, 3.0f, C_WHITE, 200);

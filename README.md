@@ -6,6 +6,12 @@ Ten motion-controlled stickman events for the Espressif **ESP-Mosaico (ESP32-S31
 
 **Play it:** https://1verysimple-lab.github.io/stickman-decathlon/ (flash it from Chrome or Edge).
 
+**Knockout:** a tournament for 2 to 8 athletes in seed order, one event or a random one per match. Head-to-head hot-seat heats on a bracket, through to the final, the champion's anthem and the CHAMPION trophy.
+
+**Photo finish:** when a race is decided by less than 0.05 s, the line freezes on a photo before the result.
+
+**Theme tune:** an original chiptune loop on the menus (Settings > MUSIC).
+
 **Athlete pages:** every name on the online leaderboard links to that athlete's page: bests with world ranks, medals, daily streak, the trophy shelf and a stickman wearing their gear. Boards upload it with each sync.
 
 **Victory dances:** Classic, Windmill, Jumping Jacks and Robot, unlocked with trophies and picked on the GEAR page; only your own athlete dances.

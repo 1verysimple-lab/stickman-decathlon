@@ -148,6 +148,30 @@ void rewind_mark_finish(void)
     }
 }
 
+bool rewind_show_finish(void)
+{
+    if (!R.ev || R.finish < 0.0f || R.live.count < 2) {
+        return false;
+    }
+    const track_t *t = &R.live;
+    const int first = ring(t, t->head - t->count);
+    int best = -1;
+    float bd = 1e9f;
+    for (int i = 0; i < t->count; i++) {
+        const int k = ring(t, first + i);
+        const float d = fabsf(t->time[k] - R.finish);
+        if (d < bd) {
+            bd = d;
+            best = k;
+        }
+    }
+    if (best < 0 || bd > 0.1f) {
+        return false;
+    }
+    load_state(t->data + (size_t)best * R.size);
+    return true;
+}
+
 bool rewind_available(void)
 {
     return R.ev && (R.have_best ? R.best.count > 1 : R.live.count > 1);
