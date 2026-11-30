@@ -142,6 +142,21 @@ void ghost_finish(int ev, int slot, float fin, const char *tag, const char *cc)
     ESP_LOGI(TAG, "new PB ghost %s: %s %.2f s, %u samples", k, tag, fin, s_rec->n);
 }
 
+void ghost_forget_slot(int slot)
+{
+    nvs_handle_t h;
+    if (nvs_open_from_partition("lb", "gh", NVS_READWRITE, &h) != ESP_OK) {
+        return;
+    }
+    for (int ev = 0; ev < EV_COUNT; ev++) {
+        char k[16];
+        key_pb(k, ev, slot);
+        nvs_erase_key(h, k);
+    }
+    nvs_commit(h);
+    nvs_close(h);
+}
+
 /* ---------- racing ---------- */
 
 void ghost_select(int ev, opp_mode_t mode, int slot, const char *tag, const char *cc)

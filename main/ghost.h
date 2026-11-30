@@ -40,6 +40,9 @@ void ghost_rec(float race_t, float dist_m);
 /** The race is over: keep the run as `slot`'s PB ghost if it's their best. */
 void ghost_finish(int ev, int slot, float fin, const char *tag, const char *cc);
 
+/** An athlete was deleted: drop their PB ghosts. */
+void ghost_forget_slot(int slot);
+
 /* --- racing one --- */
 /** Pick the ghost for the coming race (none if there isn't one). */
 void ghost_select(int ev, opp_mode_t mode, int slot, const char *tag, const char *cc);

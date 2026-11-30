@@ -688,14 +688,19 @@ static void update(float dt)
             /* the record to race: cached from the last sync (or none = your PB) */
             {
                 char who[24] = "";
-                const float rec = A.opp == OPP_PB ? -1.0f
+                const float rec = A.opp == OPP_PB ? my_pb(A.ev)
                                   : online_record(g_events[A.ev], A.opp, my_cc(), who, sizeof(who));
+                if (A.opp == OPP_PB) {
+                    snprintf(who, sizeof(who), "%s", my_name());
+                }
                 arena_set_target(rec, s_opp_short[A.opp], who);
                 /* ghost racing: the recorded run of that record (or your PB) */
                 ghost_select(A.ev, A.opp, my_slot(), my_name(), my_cc() ? my_cc() : "");
                 ghost_rec_begin();
                 const float pace = rec > 0.0f ? rec : my_pb(EV_KAYAK);
-                if (A.ev == EV_KAYAK && pace > 0.0f) {
+                if (A.ev == EV_KAYAK && pace <= 0.0f) {
+                    kayak_set_level(3);   /* a new athlete: a beginner's rival (~55 s) */
+                } else if (A.ev == EV_KAYAK) {
                     /* no ghost yet: the CPU paces itself on the record or your PB */
                     static const int secs[10] = {66, 60, 55, 50, 47, 43, 39, 37, 35, 33};
                     int best = 0;
@@ -886,6 +891,7 @@ static void update(float dt)
                 click();
                 if (A.confirm_del == i) {
                     player_delete(i);
+                    ghost_forget_slot(i);
                     A.confirm_del = -1;
                     audio_tone(300.0f, 150.0f, 200, 0.5f);
                 } else {

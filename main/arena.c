@@ -47,14 +47,17 @@ void arena_rival_times(int ev, const float def[3], float out[3])
     static const float k[3] = {0.97f, 1.01f, 1.07f};
     static const float kt[3] = {1.0f, 1.02f, 1.06f};
     if (s_target.perf > 0.0f) {
+        /* your own PB: the fastest rival is a touch quicker than it, to chase */
+        const bool pb = !strcmp(s_target.label, "PB");
         for (int i = 0; i < 3; i++) {
-            out[i] = s_target.perf * kt[i];
+            out[i] = s_target.perf * (pb ? k[i] : kt[i]);
         }
         return;
     }
-    const score_table_t *t = scores_get(ev);
+    (void)ev;
+    /* no target (an athlete without a record yet): the beginner field */
     for (int i = 0; i < 3; i++) {
-        out[i] = (t && t->n > 0 && t->e[0].perf > 0.0f) ? t->e[0].perf * k[i] : def[i];
+        out[i] = def[i];
     }
 }
 
