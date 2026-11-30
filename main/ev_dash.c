@@ -336,7 +336,7 @@ static bool update(float dt, const ev_input_t *in)
             if (D.react < 0.0f && (D.c->tilt_run ? D.tr.strides >= 1 : motion_stride_count() - D.strides0 >= 2)) {
                 D.react = D.race_t;
             }
-            float vtop = D.c->vtop;
+            float vtop = D.c->vtop * (1.0f + 0.012f * arena_wind()) * (arena_rain() ? 0.97f : 1.0f);
             if (D.c->stamina) {
                 /* above ~7.2 m/s burns the tank; easy running refills a little */
                 D.stamina = clampf(D.stamina - fmaxf(0.0f, m->v - 7.2f) * 0.055f * dt

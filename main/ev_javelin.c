@@ -114,6 +114,7 @@ static void release(void)
     J.rel_v = 0.7f * J.v + 20.0f * pw;
     const float th = arena_clampf(J.rel_deg * 45.0f / OPT_DEG, 0.0f, 89.0f) * 0.0174533f;
     J.range = fmaxf(0.5f, J.rel_v * J.rel_v / 9.81f * sinf(2.0f * th) * 1.1f);
+    J.range *= 1.0f + 0.012f * arena_wind();
     J.mark = J.range - (LINE_D - J.rel_d);
     if (J.mark < 0.5f) {
         J.mark = 0.5f;

@@ -84,6 +84,7 @@ static void release(void)
     const float v = 6.0f + 8.5f * pw;
     const float th = arena_clampf(S.rel_deg * 45.0f / OPT_DEG, 0.0f, 89.0f) * 0.0174533f;
     S.range = v * v / 9.81f * sinf(2.0f * th) + 1.0f;   /* + release height */
+    S.range *= 1.0f + 0.004f * arena_wind();             /* a heavy ball: wind barely matters */
     S.mark = fmaxf(0.3f, S.range);
     S.apex = fmaxf(2.2f, 2.0f + S.range * tanf(th) * 0.25f);
     S.flight_T = 0.6f + S.range / 18.0f;

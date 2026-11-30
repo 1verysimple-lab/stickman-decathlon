@@ -108,6 +108,7 @@ static void release(void)
     /* the two halves add up: spin is worth up to 42 m, the punch up to 24 m */
     Q.punch_score = arena_clampf((Q.punch_peak - PUNCH_G) / (PUNCH_TOP - PUNCH_G), 0.0f, 1.0f);
     Q.mark = 6.0f + 42.0f * powf(Q.spin_score, 1.2f) + 24.0f * powf(Q.punch_score, 0.8f);
+    Q.mark *= 1.0f + 0.02f * arena_wind();   /* the discus glides: wind matters most here */
     Q.apex = Q.mark * 0.16f;
     Q.flight_T = 1.1f + Q.mark / 32.0f;
     Q.ph = PH_RELEASE;

@@ -32,7 +32,7 @@ typedef enum {
     TR_COUNT
 } trophy_id_t;
 
-typedef enum { GEAR_SHADES, GEAR_CAPE, GEAR_RAINBOW, GEAR_GOLD_BAND, GEAR_CROWN, GEAR_COUNT } gear_id_t;
+typedef enum { GEAR_SHADES, GEAR_CAPE, GEAR_RAINBOW, GEAR_GOLD_BAND, GEAR_CROWN, GEAR_NIGHT, GEAR_COUNT } gear_id_t;
 
 typedef struct {
     const char *name;

@@ -43,7 +43,7 @@ const TROPHIES = [
   ["ON A ROLL", "3-day daily streak", 1], ["IRON WILL", "7-day daily streak", 2], ["PARTY ANIMAL", "Win a hot-seat event", 0],
   ["CHAMPION", "Win a knockout tournament", 2],
 ];
-const GEAR = ["Shades", "Cape", "Rainbow ribbon", "Gold headband", "Crown"];
+const GEAR = ["Shades", "Cape", "Rainbow ribbon", "Gold headband", "Crown", "Night stadium"];
 const DANCES = ["Classic", "Windmill", "Jumping jacks", "Robot"];
 const athLink = (id, tag) => (id ? `<a class="ath" href="#athlete=${encodeURIComponent(id)}">${esc(tag)}</a>` : esc(tag));
 const MEDAL = ["🥇", "🥈", "🥉"];

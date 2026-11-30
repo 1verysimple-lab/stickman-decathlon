@@ -8,6 +8,8 @@ Ten motion-controlled stickman events for the Espressif **ESP-Mosaico (ESP32-S31
 
 **Knockout:** a tournament for 2 to 8 athletes in seed order, one event or a random one per match. Head-to-head hot-seat heats on a bracket, through to the final, the champion's anthem and the CHAMPION trophy.
 
+**Weather:** the stadium events (100 m and the throws) get wind, shown by a flag in the sky: a tailwind helps, a headwind hurts, and the discus feels it most. Like real athletics, a 100 m with a tailwind over +2.0 m/s is wind assisted and can't be a record. Sometimes it rains (a slightly slippery track). The NIGHT STADIUM, with floodlights, a moon and stars, is a gear unlock.
+
 **Photo finish:** when a race is decided by less than 0.05 s, the line freezes on a photo before the result.
 
 **Theme tune:** an original chiptune loop on the menus (Settings > MUSIC).

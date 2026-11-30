@@ -54,6 +54,12 @@ bool arena_rows(int y0, int y1);
 /** Sky, sun, stands with crowd (parallax 0.5) and ad boards. cam_px = camera x in pixels. */
 void arena_stadium(float cam_px, bool excited, float t);
 
+/* ---- weather (stadium events): wind in m/s, + = tailwind (the way you run / throw) ---- */
+void arena_set_weather(float wind, bool rain, bool night);
+float arena_wind(void);
+bool arena_rain(void);
+bool arena_night(void);
+
 /** Shake-to-run: move speed v towards what the shake rate earns (vtop ceiling). */
 float arena_run_speed(float v, float shake_rate, float vtop, float dt);
 

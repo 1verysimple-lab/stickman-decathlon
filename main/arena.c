@@ -80,12 +80,71 @@ bool arena_rows(int y0, int y1)
     return y1 > gfx_clip_y0() && y0 < gfx_clip_y1();
 }
 
-void arena_stadium(float cam_px, bool excited, float t)
+static struct { float wind; bool rain, night; } s_wx;
+
+void arena_set_weather(float wind, bool rain, bool night)
 {
-    gfx_fill_rect(0, 0, LCD_W, 118, C_SKY);
-    if (arena_rows(0, 118)) {
+    s_wx.wind = wind;
+    s_wx.rain = rain;
+    s_wx.night = night;
+}
+
+float arena_wind(void) { return s_wx.wind; }
+bool arena_rain(void) { return s_wx.rain; }
+bool arena_night(void) { return s_wx.night; }
+
+/* the sky: day (sun), rain (grey) or night (moon, stars, floodlights), plus the wind flag */
+static void sky(float cam_px, float t)
+{
+    const uint16_t c = s_wx.night ? RGB(12, 18, 44) : s_wx.rain ? RGB(120, 132, 150) : C_SKY;
+    gfx_fill_rect(0, 0, LCD_W, 118, c);
+    if (!arena_rows(0, 118)) {
+        return;
+    }
+    if (s_wx.night) {
+        for (int k = 0; k < 26; k++) {
+            const uint32_t h = arena_hash(k * 977);
+            gfx_fill_rect((int)(h % LCD_W), (int)((h >> 9) % 100), 2, 2, (k & 3) ? RGB(200, 210, 255) : C_WHITE);
+        }
+        gfx_fill_circle(410, 40, 17, RGB(235, 238, 250));
+        gfx_fill_circle(418, 34, 15, c);   /* crescent */
+        for (int s = 0; s < 2; s++) {
+            /* floodlight towers with glowing heads */
+            const float x = s ? 372.0f : 70.0f;
+            gfx_fill_rect((int)x - 2, 30, 4, 88, RGB(70, 76, 96));
+            gfx_fill_rect((int)x - 16, 22, 32, 12, RGB(255, 250, 220));
+            gfx_fill_circle_alpha(x, 28.0f, 34.0f, RGB(255, 245, 200), 50);
+        }
+    } else if (!s_wx.rain) {
         gfx_fill_circle(410, 46, 22, RGB(255, 236, 150));
     }
+    if (s_wx.rain) {
+        for (int k = 0; k < 60; k++) {
+            const uint32_t h = arena_hash(k * 131 + 7);
+            const float x = (float)(h % (LCD_W + 40)) - 20.0f + s_wx.wind * 3.0f;
+            const float y = fmodf((float)((h >> 8) % 220) + t * 420.0f, 220.0f);
+            gfx_line(x, y, x + 3.0f + s_wx.wind, y + 12.0f, 1.2f, RGB(200, 215, 235));
+        }
+    }
+    /* the wind flag, centre top: flutters the way the wind blows */
+    if (fabsf(s_wx.wind) >= 0.05f || s_wx.rain) {
+        char buf[16];
+        const float w = s_wx.wind, dir = w >= 0.0f ? 1.0f : -1.0f, len = 14.0f + 6.0f * fminf(fabsf(w), 4.0f);
+        const float px = 224.0f, py = 76.0f;
+        gfx_fill_rect((int)px - 1, (int)py, 2, 34, C_WHITE);
+        const float flap = sinf(t * (6.0f + 3.0f * fabsf(w))) * 3.0f;
+        const float xs[4] = {px, px + dir * len, px + dir * len, px};
+        const float ys[4] = {py, py + 4.0f + flap, py + 10.0f + flap, py + 14.0f};
+        gfx_fill_quad(xs, ys, fabsf(w) > 2.0f ? C_RED : C_ORANGE);
+        snprintf(buf, sizeof(buf), "%+.1f M/S", w);
+        gfx_text(244, 92, buf, 2, fabsf(w) > 2.0f ? C_ORANGE : C_WHITE);
+    }
+    (void)cam_px;
+}
+
+void arena_stadium(float cam_px, bool excited, float t)
+{
+    sky(cam_px, t);
 
     gfx_fill_rect(0, 118, LCD_W, 88, C_STAND);
     if (arena_rows(118, 206)) {

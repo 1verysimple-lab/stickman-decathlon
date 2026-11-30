@@ -120,6 +120,9 @@ static struct {
     float pop_t;             /* how long the current trophy popup has shown (-1 = new) */
     int troom_page;          /* trophy room: 0 = gear, 1.. = trophies */
     float photo_gap;         /* photo finish: margin to the nearest rival */
+    float wind;              /* this event's weather */
+    bool rain;
+    bool wind_assisted;      /* 100 m with a tailwind over +2.0: no record */
     bool photo_won;
     float boot_hold;         /* how long the AI button has been held */
     int twist;               /* its twist (twist_t) */
@@ -450,10 +453,37 @@ static rect_t event_tile(int i)
     return (rect_t){i % 2 ? 246 : 24, 52 + (i / 2) * 50, 210, 46};
 }
 
+/* the stadium events have weather */
+static bool outdoor(int ev)
+{
+    return ev == EV_100M || ev == EV_SHOTPUT || ev == EV_DISCUS || ev == EV_HAMMER || ev == EV_JAVELIN;
+}
+
+static void roll_weather(void)
+{
+    float wind = 0.0f;
+    bool rain = false;
+    if (!A.daily && outdoor(A.ev)) {
+        const uint32_t r = esp_random() % 100;
+        const float u = (esp_random() & 0xFFFF) / 65535.0f;
+        if (r < 40) {
+            wind = (u - 0.5f) * 1.0f;                                  /* calm */
+        } else if (r < 85) {
+            wind = (1.0f + 2.5f * u) * ((esp_random() & 1) ? 1.0f : -1.0f);   /* windy */
+        } else {
+            rain = true;
+            wind = (u - 0.5f) * 2.0f;
+        }
+    }
+    A.wind = roundf(wind * 10.0f) / 10.0f;
+    A.rain = rain;
+}
+
 static void start_event(int ev)
 {
     A.ev = ev;
     A.turn = 0;
+    roll_weather();
     go(SC_INTRO);
 }
 
@@ -769,7 +799,9 @@ static void finish_event(void)
     const event_def_t *ev = g_events[A.ev];
     A.perf = ev->result();
     /* a twisted daily is a different game: it doesn't touch your records or ghosts */
-    const bool counts = !(A.daily && A.twist != TWIST_NONE);
+    /* like real athletics: a 100 m with a tailwind over +2.0 m/s is wind assisted */
+    A.wind_assisted = A.ev == EV_100M && arena_wind() > 2.0f;
+    const bool counts = !(A.daily && A.twist != TWIST_NONE) && !A.wind_assisted;
     if (A.daily) {
         daily_record(my_slot(), A.perf, ev->lower_better);
     }
@@ -1007,6 +1039,8 @@ static void begin_play(void)
         player_look(&body, &band);
     }
     trophy_notes_clear();
+    arena_set_weather(outdoor(A.ev) ? A.wind : 0.0f, outdoor(A.ev) && A.rain,
+                      outdoor(A.ev) && gear_on(my_slot(), GEAR_NIGHT));
     rewind_begin(g_events[A.ev]);
     g_events[A.ev]->start();
     go(SC_PLAY);
@@ -1603,13 +1637,13 @@ static void update(float dt)
             go(SC_MENU);
         } else if (A.troom_page == 0) {
             for (int g = 0; g < GEAR_COUNT; g++) {
-                if (hit((rect_t){24, 64 + g * 56, 432, 50}) && gear_unlocked(player_active_index(), (gear_id_t)g)) {
+                if (hit((rect_t){24, 64 + g * 48, 432, 44}) && gear_unlocked(player_active_index(), (gear_id_t)g)) {
                     click();
                     gear_toggle(player_active_index(), (gear_id_t)g);
                     A.rib.init = false;
                 }
             }
-            if (hit((rect_t){24, 64 + GEAR_COUNT * 56, 432, 50})) {
+            if (hit((rect_t){24, 64 + GEAR_COUNT * 48, 432, 44})) {
                 click();
                 dance_next(player_active_index());
             }
@@ -1877,6 +1911,17 @@ static void render_intro(void)
     if (!A.daily && !A.deca) {
         gfx_text_c(240, 106, "HOLD AI BUTTON = PAUSE", 2, C_GREY);
     }
+    if (outdoor(A.ev) && !A.daily) {
+        char wx[40];
+        if (A.rain) {
+            snprintf(wx, sizeof(wx), "RAIN - WET TRACK  %+.1f M/S", A.wind);
+        } else if (fabsf(A.wind) < 0.6f) {
+            snprintf(wx, sizeof(wx), "CALM  %+.1f M/S", A.wind);
+        } else {
+            snprintf(wx, sizeof(wx), "%s %+.1f M/S", A.wind > 0.0f ? "TAILWIND" : "HEADWIND", A.wind);
+        }
+        gfx_text_c(240, 286, wx, 2, A.rain ? C_CYAN : A.wind > 2.0f ? C_ORANGE : C_WHITE);
+    }
     for (int i = 0; i < 4 && ev->how[i]; i++) {
         gfx_text_c(240, 132 + i * 26, ev->how[i], 2, C_WHITE);
     }
@@ -1938,6 +1983,10 @@ static void render_result(void)
     gfx_text_c(240, 66, perf, 5, A.perf < 0 ? C_RED : C_YELLOW);
     snprintf(buf, sizeof(buf), "+%d PTS", A.pts);
     gfx_text_c(240, 112, buf, 3, C_GREEN);
+    if (A.wind_assisted) {
+        snprintf(buf, sizeof(buf), "WIND ASSISTED %+.1f - NO RECORD", arena_wind());
+        gfx_text_c(240, 140, buf, 2, C_ORANGE);
+    }
     if (A.place > 0) {
         /* medal badge */
         static const char *const pl[4] = {"1ST", "2ND", "3RD", "4TH"};
@@ -2422,38 +2471,38 @@ static void render_trophy(void)
     if (A.troom_page == 0) {
         gfx_text_c(240, 46, "GEAR - TAP TO WEAR", 2, C_CYAN);
         for (int g = 0; g < GEAR_COUNT; g++) {
-            const int y = 64 + g * 56;
+            const int y = 64 + g * 48;
             const bool un = gear_unlocked(slot, (gear_id_t)g);
-            gfx_fill_rect(24, y, 432, 50, C_DARK);
-            gfx_fill_rect(24, y, 5, 50, un ? C_GOLD : C_GREY);
-            gfx_text(42, y + 6, g_gear[g].name, 2, un ? C_WHITE : C_GREY);
+            gfx_fill_rect(24, y, 432, 44, C_DARK);
+            gfx_fill_rect(24, y, 5, 44, un ? C_GOLD : C_GREY);
+            gfx_text(42, y + 4, g_gear[g].name, 2, un ? C_WHITE : C_GREY);
             if (un) {
                 const bool on = gear_on(slot, (gear_id_t)g);
-                gfx_fill_rect(372, y + 12, 64, 26, on ? C_GREEN : RGB(50, 58, 80));
-                gfx_text(on ? 384 : 400, y + 18, on ? "ON" : "OFF", 2, on ? C_BLACK : C_WHITE);
-                gfx_text(42, y + 27, "UNLOCKED", 2, C_GREEN);
+                gfx_fill_rect(372, y + 9, 64, 26, on ? C_GREEN : RGB(50, 58, 80));
+                gfx_text(on ? 384 : 400, y + 15, on ? "ON" : "OFF", 2, on ? C_BLACK : C_WHITE);
+                gfx_text(42, y + 24, "UNLOCKED", 2, C_GREEN);
             } else {
                 snprintf(buf, sizeof(buf), "EARN %s", g_trophies[g_gear[g].unlock].name);
-                gfx_text(42, y + 27, buf, 2, C_GREY);
+                gfx_text(42, y + 24, buf, 2, C_GREY);
             }
         }
         {
             /* victory dance: tap to cycle through the unlocked ones */
-            const int y = 64 + GEAR_COUNT * 56;
-            gfx_fill_rect(24, y, 432, 50, C_DARK);
-            gfx_fill_rect(24, y, 5, 50, C_CYAN);
+            const int y = 64 + GEAR_COUNT * 48;
+            gfx_fill_rect(24, y, 432, 44, C_DARK);
+            gfx_fill_rect(24, y, 5, 44, C_CYAN);
             snprintf(buf, sizeof(buf), "DANCE: %s", g_dance_names[dance_of(slot)]);
-            gfx_text(42, y + 6, buf, 2, C_WHITE);
+            gfx_text(42, y + 4, buf, 2, C_WHITE);
             int n = 0;
             for (int d = 0; d < DANCE_COUNT; d++) {
                 n += dance_unlocked(slot, d);
             }
             snprintf(buf, sizeof(buf), n > 1 ? "TAP TO CHANGE (%d/%d)" : "MORE: EARN TROPHIES (%d/%d)", n, DANCE_COUNT);
-            gfx_text(42, y + 27, buf, 2, n > 1 ? C_CYAN : C_GREY);
+            gfx_text(42, y + 24, buf, 2, n > 1 ? C_CYAN : C_GREY);
             /* a little preview */
             stick_pose_t dp;
             stick_pose_dance(&dp, dance_of(slot), A.t);
-            stick_draw(410, y + 48, 0.42f, &dp, C_YELLOW, C_WHITE);
+            stick_draw(410, y + 42, 0.38f, &dp, C_YELLOW, C_WHITE);
         }
     } else {
         const int first = (A.troom_page - 1) * 6;

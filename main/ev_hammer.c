@@ -93,6 +93,7 @@ static void release(void)
     float pw = arena_clampf((fabsf(Q.rate) - 60.0f) / 260.0f, 0.0f, 1.0f);   /* ring speed, deg/s */
     pw = powf(pw, 0.85f);
     Q.mark = fmaxf(1.0f, 8.0f + 62.0f * pw * (1.0f - 0.35f * err / SECTOR));
+    Q.mark *= 1.0f + 0.006f * arena_wind();
     Q.apex = Q.mark * 0.18f;
     Q.flight_T = 1.2f + Q.mark / 30.0f;
     Q.ph = PH_FLIGHT;

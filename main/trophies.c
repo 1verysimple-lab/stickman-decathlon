@@ -46,6 +46,7 @@ const gear_def_t g_gear[GEAR_COUNT] = {
     [GEAR_RAINBOW]   = {"RAINBOW RIBBON", TR_STREAK_3},
     [GEAR_GOLD_BAND] = {"GOLD HEADBAND", TR_CLUB_8000},
     [GEAR_CROWN]     = {"CROWN", TR_WORLD},
+    [GEAR_NIGHT]     = {"NIGHT STADIUM", TR_DECATHLETE},
 };
 
 typedef struct {
