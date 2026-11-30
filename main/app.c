@@ -40,6 +40,7 @@
 #include "nvs.h"
 #include "qr_board.h"
 #include "daily.h"
+#include "trophies.h"
 
 static const char *TAG = "app";
 
@@ -63,7 +64,7 @@ typedef enum {
     SC_MENU, SC_EVENTS, SC_INTRO, SC_PLAY, SC_RESULT, SC_SUMMARY, SC_RECORDS, SC_SETTINGS,
     SC_PLAYERS, SC_NAME, SC_COUNTRY, SC_CARD, SC_REPLAY,
     SC_ONLINE, SC_WIFI_LIST, SC_WIFI_PASS,
-    SC_LINEUP, SC_STANDINGS, SC_ABOUT, SC_QR, SC_DAILY,
+    SC_LINEUP, SC_STANDINGS, SC_ABOUT, SC_QR, SC_DAILY, SC_TROPHY,
 } scene_t;
 
 #define LU_MAX 4   /* athletes in one hot-seat session */
@@ -114,6 +115,8 @@ static struct {
     scene_t qr_back;         /* where BACK on the QR screen goes */
     bool daily;              /* playing the daily challenge */
     bool paused;             /* single events: hold the AI button to pause */
+    float pop_t;             /* how long the current trophy popup has shown (-1 = new) */
+    int troom_page;          /* trophy room: 0 = gear, 1.. = trophies */
     float boot_hold;         /* how long the AI button has been held */
     int twist;               /* its twist (twist_t) */
     int chip_dir;            /* which arrow was tapped: -1 / +1 */
@@ -333,11 +336,23 @@ static void background(void)
 }
 
 /* the menu jogger: the athlete in national colours, carrying the flag */
+/* the athlete's look: nation colours plus the trophy gear they've switched on */
+static void player_look(uint16_t *body, uint16_t *band)
+{
+    colours_of(my_country(), body, band);
+    const uint8_t gear = gear_worn(my_slot());
+    if (gear & STICK_GEAR_GOLD) {
+        *band = RGB(255, 200, 40);
+    }
+    stick_player_set(*body, *band);
+    stick_player_gear(gear);
+}
+
 static void mascot(void)
 {
     const uint8_t c = my_country();
     uint16_t body, band;
-    colours_of(c, &body, &band);
+    player_look(&body, &band);
     stick_pose_t p;
     stick_pose_run(&p, A.jog_ph, 0.35f);
     const bool flag = c < g_country_count;
@@ -397,7 +412,7 @@ static const rect_t R_DECA = {40, 176, 190, 56}, R_EVENTS = {250, 176, 190, 56};
 static const rect_t R_DAILY = {40, 312, 400, 50};
 static const rect_t R_PAUSE_GO = {90, 170, 300, 56}, R_PAUSE_AGAIN = {90, 240, 300, 56}, R_PAUSE_QUIT = {90, 310, 300, 56};
 static const char *const s_twist_short[3] = {"", "TURBO", "MIRROR"};
-static const rect_t R_RECORDS = {40, 244, 190, 56}, R_SETTINGS = {250, 244, 190, 56};
+static const rect_t R_RECORDS = {40, 244, 126, 56}, R_TROPHY = {177, 244, 126, 56}, R_SETTINGS = {314, 244, 126, 56};
 static const rect_t R_LEFT = {40, 316, 190, 52}, R_RIGHT = {250, 316, 190, 52};
 static const rect_t R_REPLAY = {150, 380, 180, 46};
 
@@ -467,6 +482,9 @@ static void open_standings(void)
 {
     rank_lineup(false);
     A.turn = A.order[0];   /* "me" = the winner, for the flag and the anthem */
+    if (A.nlu > 1 && A.ev_perf[A.turn] >= 0.0f) {
+        trophy_award(my_slot(), TR_PARTY);
+    }
     go(SC_STANDINGS);
     audio_play(SND_CHEER, 0.5f);
     board_vibrate(150);
@@ -486,6 +504,13 @@ static void deca_finish(void)
             A.deca_total[i] += A.deca_pts[i][e];
         }
         A.deca_rank[i] = scores_submit(EV_COUNT, (float)A.deca_total[i], A.deca_total[i], my_name(), my_country());
+        trophy_award(my_slot(), TR_DECATHLETE);
+        if (A.deca_total[i] >= 8000) {
+            trophy_award(my_slot(), TR_CLUB_8000);
+        }
+        if (A.deca_total[i] >= 9000) {
+            trophy_award(my_slot(), TR_CLUB_9000);
+        }
     }
     rank_lineup(true);
     A.turn = A.order[0];
@@ -493,6 +518,133 @@ static void deca_finish(void)
     audio_play(SND_HORN, 0.5f);
     audio_play(SND_CHEER, 0.6f);
     play_my_anthem(0.55f);
+}
+
+/* Records from before the trophy room count too: award the milestones every
+ * athlete has already reached (quietly, no popups at boot). */
+static void trophies_from_records(void)
+{
+    static const struct { int ev; float v; trophy_id_t t; } ms[] = {
+        {EV_100M, 12.0f, TR_100M}, {EV_CYCLE, 80.0f, TR_CYCLE}, {EV_SHOTPUT, 20.0f, TR_SHOT},
+        {EV_DISCUS, 60.0f, TR_DISCUS}, {EV_SWIM, 50.0f, TR_SWIM}, {EV_DIVING, 25.0f, TR_DIVE},
+        {EV_HAMMER, 50.0f, TR_HAMMER}, {EV_JAVELIN, 55.0f, TR_JAVELIN}, {EV_ARCHERY, 50.0f, TR_ARCHERY},
+        {EV_KAYAK, 40.0f, TR_KAYAK},
+    };
+    for (int slot = 0; slot < PLAYER_MAX; slot++) {
+        const player_t *pl = player_get(slot);
+        if (!pl || !pl->name[0]) {
+            continue;
+        }
+        int events = 0;
+        for (int e = 0; e <= EV_COUNT; e++) {
+            const score_table_t *t = scores_get(e);
+            for (int i = 0; i < t->n; i++) {
+                const score_entry_t *x = &t->e[i];
+                if (strcmp(x->name, pl->name) || x->country != pl->country) {
+                    continue;
+                }
+                if (e == EV_COUNT) {   /* decathlon totals */
+                    trophy_award(slot, TR_DECATHLETE);
+                    if (x->pts >= 8000) {
+                        trophy_award(slot, TR_CLUB_8000);
+                    }
+                    if (x->pts >= 9000) {
+                        trophy_award(slot, TR_CLUB_9000);
+                    }
+                    continue;
+                }
+                {   /* any of their results that reaches the mark */
+                    for (size_t m = 0; m < sizeof(ms) / sizeof(ms[0]); m++) {
+                        if (ms[m].ev == e && g_events[e] &&
+                                (g_events[e]->lower_better ? x->perf < ms[m].v : x->perf >= ms[m].v)) {
+                            trophy_award(slot, ms[m].t);
+                        }
+                    }
+                }
+            }
+            for (int i = 0; e < EV_COUNT && i < t->n; i++) {
+                if (!strcmp(t->e[i].name, pl->name) && t->e[i].country == pl->country) {
+                    events++;
+                    break;
+                }
+            }
+        }
+        if (events == EV_COUNT) {
+            trophy_award(slot, TR_ALL_ROUNDER);
+        }
+    }
+    trophy_popup_clear();
+}
+
+/* milestones and specials after one event (for the athlete who just went) */
+static void check_trophies(void)
+{
+    const int slot = my_slot();
+    const event_def_t *ev = g_events[A.ev];
+    const float p = A.perf;
+    if (slot < 0) {
+        return;
+    }
+    const bool counts = !(A.daily && A.twist != TWIST_NONE);
+    static const struct { int ev; float v; trophy_id_t t; } ms[] = {
+        {EV_100M, 12.0f, TR_100M}, {EV_CYCLE, 80.0f, TR_CYCLE}, {EV_SHOTPUT, 20.0f, TR_SHOT},
+        {EV_DISCUS, 60.0f, TR_DISCUS}, {EV_SWIM, 50.0f, TR_SWIM}, {EV_DIVING, 25.0f, TR_DIVE},
+        {EV_HAMMER, 50.0f, TR_HAMMER}, {EV_JAVELIN, 55.0f, TR_JAVELIN}, {EV_ARCHERY, 50.0f, TR_ARCHERY},
+        {EV_KAYAK, 40.0f, TR_KAYAK},
+    };
+    if (p >= 0.0f && counts) {
+        for (size_t i = 0; i < sizeof(ms) / sizeof(ms[0]); i++) {
+            if (ms[i].ev == A.ev && (ev->lower_better ? p < ms[i].v : p >= ms[i].v)) {
+                trophy_award(slot, ms[i].t);
+            }
+        }
+        const float tgt = arena_target();
+        const bool beat = tgt > 0.0f && (ev->lower_better ? p < tgt : p > tgt);
+        if (beat && A.opp == OPP_WORLD) {
+            trophy_award(slot, TR_WORLD);
+        }
+        if (beat && A.opp == OPP_NATION) {
+            trophy_award(slot, TR_NATION_BEST);
+        }
+    }
+    if (A.place == 1) {
+        trophy_award(slot, TR_FIRST_GOLD);
+    }
+    const ghost_t *g = ghost_active();
+    if (g && ghost_is_race(A.ev) && p > 0.0f && p < g->fin) {
+        trophy_award(slot, TR_GHOST_BUSTER);
+    }
+    if (A.ev == EV_SWIM && p > 0.0f && trophy_notes(NOTE_PERFECT_TURN) >= 3) {
+        trophy_award(slot, TR_FLIP_TURNER);
+    }
+    if (A.ev == EV_DIVING && trophy_notes(NOTE_DIVE_COMBO3) > 0) {
+        trophy_award(slot, TR_COMBO_KING);
+    }
+    if (A.daily) {
+        if (A.twist == TWIST_TURBO && p >= 0.0f) {
+            trophy_award(slot, TR_TURBO);
+        }
+        if (daily_streak() >= 3) {
+            trophy_award(slot, TR_STREAK_3);
+        }
+        if (daily_streak() >= 7) {
+            trophy_award(slot, TR_STREAK_7);
+        }
+    }
+    /* a result in all ten events (local records) */
+    int done = 0;
+    for (int e = 0; e < EV_COUNT; e++) {
+        const score_table_t *t = scores_get(e);
+        for (int i = 0; i < t->n; i++) {
+            if (!strcmp(t->e[i].name, my_name()) && t->e[i].country == my_country()) {
+                done++;
+                break;
+            }
+        }
+    }
+    if (done == EV_COUNT) {
+        trophy_award(slot, TR_ALL_ROUNDER);
+    }
 }
 
 static void finish_event(void)
@@ -519,6 +671,7 @@ static void finish_event(void)
     }
     ESP_LOGI(TAG, "%s: %s perf %.2f -> %d pts (rank %d, place %d)", ev->name, my_name(), A.perf, A.pts, A.rank,
              A.place);
+    check_trophies();
     go(SC_RESULT);
     /* a win or a record: your anthem (or the fanfare if you have no nation yet) */
     const bool glory = A.rank == 0 || A.place == 1;
@@ -724,9 +877,9 @@ static void begin_play(void)
     /* the athlete wears the nation's colours: jersey + headband */
     {
         uint16_t body, band;
-        colours_of(my_country(), &body, &band);
-        stick_player_set(body, band);
+        player_look(&body, &band);
     }
+    trophy_notes_clear();
     rewind_begin(g_events[A.ev]);
     g_events[A.ev]->start();
     go(SC_PLAY);
@@ -736,6 +889,24 @@ static void update(float dt)
 {
     A.t += dt;
     motion_set_mirror(A.sc == SC_PLAY && A.daily && A.twist == TWIST_MIRROR);   /* daily MIRROR */
+    {
+        trophy_id_t t;
+        int slot;
+        if (A.sc != SC_PLAY && A.sc != SC_REPLAY && trophy_popup_peek(&t, &slot)) {
+            if (A.pop_t <= 0.0f) {
+                audio_play(SND_FANFARE, 0.55f);
+                board_vibrate(120);
+                A.pop_t = 0.0001f;
+            }
+            A.pop_t += dt;
+            const bool tap = A.in.tap;
+            A.in.tap = false;   /* taps belong to the popup while it's up */
+            if (A.pop_t > 2.8f || (A.pop_t > 0.6f && tap)) {
+                trophy_popup_pop();
+                A.pop_t = 0.0f;
+            }
+        }
+    }
     A.batt_t -= dt;
     if (A.batt_t <= 0.0f) {
         A.batt_t = 5.0f;
@@ -791,6 +962,10 @@ static void update(float dt)
         } else if (hit(R_DAILY)) {
             click();
             go(SC_DAILY);
+        } else if (hit(R_TROPHY)) {
+            click();
+            A.troom_page = 1;
+            go(SC_TROPHY);
         } else if (hit(R_RECORDS)) {
             click();
             go(SC_RECORDS);
@@ -1183,6 +1358,29 @@ static void update(float dt)
         }
         break;
 
+    case SC_TROPHY: {
+        const int pages = 1 + (TR_COUNT + 5) / 6;
+        if (hit((rect_t){24, 404, 100, 52})) {
+            click();
+            A.troom_page = (A.troom_page + pages - 1) % pages;
+        } else if (hit((rect_t){356, 404, 100, 52})) {
+            click();
+            A.troom_page = (A.troom_page + 1) % pages;
+        } else if (hit((rect_t){140, 404, 200, 52}) || A.in.btn_boot) {
+            click();
+            go(SC_MENU);
+        } else if (A.troom_page == 0) {
+            for (int g = 0; g < GEAR_COUNT; g++) {
+                if (hit((rect_t){24, 64 + g * 62, 432, 56}) && gear_unlocked(player_active_index(), (gear_id_t)g)) {
+                    click();
+                    gear_toggle(player_active_index(), (gear_id_t)g);
+                    A.rib.init = false;
+                }
+            }
+        }
+        break;
+    }
+
     case SC_DAILY: {
         online_daily_t dc;
         const bool have = online_daily(&dc);
@@ -1367,6 +1565,7 @@ static void render_menu(void)
     button(R_DECA, "DECATHLON", true, C_YELLOW);
     button(R_EVENTS, "EVENTS", false, C_CYAN);
     button(R_RECORDS, "RECORDS", false, C_CYAN);
+    button(R_TROPHY, "TROPHIES", false, C_GOLD);
     button(R_SETTINGS, "SETTINGS", false, C_CYAN);
     {
         /* today's challenge, straight from the start screen */
@@ -1821,6 +2020,98 @@ static void render_settings(void)
     button(R_BACK_LOW, "BACK", false, C_GREY);
 }
 
+static uint16_t tier_col(int tier)
+{
+    return tier == 2 ? RGB(255, 200, 40) : tier == 1 ? RGB(205, 210, 222) : RGB(205, 127, 50);
+}
+
+/* a little cup: bowl, handles, stem, base */
+static void cup(int x, int y, uint16_t c)
+{
+    gfx_fill_rect(x - 10, y - 14, 20, 7, c);
+    gfx_fill_circle((float)x, y - 7.0f, 10.0f, c);
+    gfx_ring_alpha(x - 11.0f, y - 9.0f, 4.0f, 2.0f, c, 255);
+    gfx_ring_alpha(x + 11.0f, y - 9.0f, 4.0f, 2.0f, c, 255);
+    gfx_fill_rect(x - 2, y + 2, 4, 6, c);
+    gfx_fill_rect(x - 8, y + 8, 16, 4, c);
+}
+
+static void render_trophy(void)
+{
+    char buf[40];
+    background();
+    const int slot = player_active_index();
+    const player_t *pl = player_active();
+    gfx_text(20, 14, "TROPHIES", 3, C_GOLD);
+    snprintf(buf, sizeof(buf), "%s %d/%d", pl ? pl->name : "", trophy_count(slot), TR_COUNT);
+    gfx_text(460 - gfx_text_width(buf, 2), 20, buf, 2, C_WHITE);
+    if (A.troom_page == 0) {
+        gfx_text_c(240, 46, "GEAR - TAP TO WEAR", 2, C_CYAN);
+        for (int g = 0; g < GEAR_COUNT; g++) {
+            const int y = 64 + g * 62;
+            const bool un = gear_unlocked(slot, (gear_id_t)g);
+            gfx_fill_rect(24, y, 432, 56, C_DARK);
+            gfx_fill_rect(24, y, 5, 56, un ? C_GOLD : C_GREY);
+            gfx_text(42, y + 8, g_gear[g].name, 2, un ? C_WHITE : C_GREY);
+            if (un) {
+                const bool on = gear_on(slot, (gear_id_t)g);
+                gfx_fill_rect(372, y + 15, 64, 26, on ? C_GREEN : RGB(50, 58, 80));
+                gfx_text(on ? 384 : 400, y + 21, on ? "ON" : "OFF", 2, on ? C_BLACK : C_WHITE);
+                gfx_text(42, y + 30, "UNLOCKED", 2, C_GREEN);
+            } else {
+                snprintf(buf, sizeof(buf), "EARN %s", g_trophies[g_gear[g].unlock].name);
+                gfx_text(42, y + 30, buf, 2, C_GREY);
+            }
+        }
+    } else {
+        const int first = (A.troom_page - 1) * 6;
+        snprintf(buf, sizeof(buf), "PAGE %d/%d", A.troom_page, (TR_COUNT + 5) / 6);
+        gfx_text_c(240, 46, buf, 2, C_GREY);
+        for (int i = 0; i < 6 && first + i < TR_COUNT; i++) {
+            const trophy_id_t t = (trophy_id_t)(first + i);
+            const bool got = trophy_has(slot, t);
+            const int y = 64 + i * 56;
+            gfx_fill_rect(24, y, 432, 50, got ? RGB(30, 40, 70) : C_DARK);
+            cup(54, y + 30, got ? tier_col(g_trophies[t].tier) : RGB(60, 66, 90));
+            gfx_text(84, y + 7, g_trophies[t].name, 2, got ? C_WHITE : C_GREY);
+            gfx_text(84, y + 27, g_trophies[t].how, 2, got ? tier_col(g_trophies[t].tier) : RGB(90, 98, 120));
+        }
+    }
+    button((rect_t){24, 404, 100, 52}, "<", false, C_CYAN);
+    button((rect_t){140, 404, 200, 52}, "BACK", false, C_GREY);
+    button((rect_t){356, 404, 100, 52}, ">", false, C_CYAN);
+}
+
+/* "TROPHY!" over whatever screen comes after the event */
+static void render_trophy_popup(void)
+{
+    trophy_id_t t;
+    int slot;
+    if (A.sc == SC_PLAY || A.sc == SC_REPLAY || !trophy_popup_peek(&t, &slot)) {
+        return;
+    }
+    char buf[40];
+    const float k = fminf(1.0f, A.pop_t / 0.25f);   /* slide in */
+    const int y = 120 - (int)((1.0f - k) * 140.0f);
+    gfx_fill_rect_alpha(30, y, 420, 170, C_BLACK, 200);
+    gfx_fill_rect(30, y, 420, 4, tier_col(g_trophies[t].tier));
+    gfx_fill_rect(30, y + 166, 420, 4, tier_col(g_trophies[t].tier));
+    cup(240, y + 44, tier_col(g_trophies[t].tier));
+    gfx_text_c(240, y + 66, "TROPHY UNLOCKED!", 2, C_GOLD);
+    gfx_text_c(240, y + 90, g_trophies[t].name, 3, C_WHITE);
+    gfx_text_c(240, y + 120, g_trophies[t].how, 2, C_GREY);
+    for (int g = 0; g < GEAR_COUNT; g++) {
+        if (g_gear[g].unlock == t) {
+            snprintf(buf, sizeof(buf), "NEW GEAR: %s", g_gear[g].name);
+            gfx_text_c(240, y + 144, buf, 2, C_CYAN);
+        }
+    }
+    const player_t *pl = player_get(slot);
+    if (A.nlu > 1 && pl) {
+        gfx_text_c(240, y + 10, pl->name, 2, C_WHITE);
+    }
+}
+
 static void render_daily(void)
 {
     char buf[48], perf[24];
@@ -2255,10 +2546,12 @@ static void render(void)
     case SC_ABOUT:    render_about(); break;
     case SC_QR:       render_qr(); break;
     case SC_DAILY:    render_daily(); break;
+    case SC_TROPHY:   render_trophy(); break;
     }
     if (A.touching && A.sc != SC_PLAY && A.sc != SC_REPLAY) {
         gfx_ring_alpha((float)A.in.tx, (float)A.in.ty, 20.0f, 3.0f, C_WHITE, 200);
     }
+    render_trophy_popup();
     if (A.sc == SC_MENU) {
         batt_icon(LCD_W - 50, 8, true);
     } else if (A.batt_ok && !A.batt.charging && A.batt.pct < 10 && ((int)(A.t * 2.0f) & 1) == 0) {
@@ -2293,6 +2586,8 @@ void app_run(void)
     A.jog_x = -40;
     players_init();
     daily_init();
+    trophies_init();
+    trophies_from_records();
     online_init();
     ghost_init();
     bright_load();

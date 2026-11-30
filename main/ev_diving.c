@@ -28,6 +28,7 @@
 #include "arena.h"
 #include "rewind.h"
 #include "replay.h"
+#include "trophies.h"
 
 static const char *TAG = "diving";
 
@@ -332,6 +333,7 @@ static void trick_update(float dt)
                 V.distinct++;
                 if (V.distinct >= 3) {
                     bonus += COMBO_PTS * (V.distinct - 2);
+                    trophy_note(NOTE_DIVE_COMBO3);
                 }
             }
             V.count[V.cur]++;

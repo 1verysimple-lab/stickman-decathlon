@@ -27,6 +27,7 @@
 #include "rewind.h"
 #include "arena.h"
 #include "ghost.h"
+#include "trophies.h"
 
 static const char *TAG = "swim";
 
@@ -322,6 +323,7 @@ static bool update(float dt, const ev_input_t *in)
                 if (W.turn_tapped) {
                     W.me.v = V_PERFECT;
                     W.good_turns++;
+                    trophy_note(NOTE_PERFECT_TURN);
                     msg("PERFECT TURN!", C_GOLD, 0.9f);
                     audio_tone(700.0f, 1100.0f, 90, 0.4f);
                     board_vibrate(60);

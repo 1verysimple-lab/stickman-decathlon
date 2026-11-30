@@ -25,7 +25,8 @@ static struct {
     uint16_t band;
     const stick_ribbon_t *ribbon;
     uint16_t player_body, player_band;
-} s_st = {0, NULL, RGB(255, 214, 60), 0};
+    uint8_t player_gear;
+} s_st = {0, NULL, RGB(255, 214, 60), 0, 0};
 
 static inline void limb_end(float x, float y, float ang, float len, float *ox, float *oy)
 {
@@ -97,16 +98,55 @@ static void draw_arm(const skel_t *k, int i, float s, uint16_t c)
     gfx_fill_circle(k->wx[i], k->wy[i], W_FOREARM * 0.6f * s, c);   /* fist */
 }
 
-static void draw_ribbon(const stick_ribbon_t *r, float s, uint16_t c)
+static void draw_ribbon(const stick_ribbon_t *r, float s, uint16_t c, bool rainbow)
 {
     if (!r || !r->init) {
         return;
     }
+    static const uint16_t rb[RIBBON_N] = {RGB(235, 40, 40), RGB(255, 150, 0), RGB(255, 225, 40), RGB(60, 200, 90)};
     for (int i = 0; i + 1 < RIBBON_N; i++) {
         const float w = (2.8f - 0.5f * i) * s;
-        gfx_line(r->x[i], r->y[i], r->x[i + 1], r->y[i + 1], fmaxf(1.2f, w), c);
+        gfx_line(r->x[i], r->y[i], r->x[i + 1], r->y[i + 1], fmaxf(1.2f, w), rainbow ? rb[i] : c);
     }
-    gfx_fill_circle(r->x[0], r->y[0], 2.0f * s, c);
+    gfx_fill_circle(r->x[0], r->y[0], 2.0f * s, rainbow ? rb[0] : c);
+}
+
+/* a cape from the shoulders, streaming back like the ribbon (behind everything) */
+static void draw_cape(const skel_t *k, const stick_ribbon_t *r, float s)
+{
+    if (!r || !r->init) {
+        return;
+    }
+    const int e = RIBBON_N - 1;
+    const float xs[4] = {k->nx, r->x[1], r->x[e], k->shx};
+    const float ys[4] = {k->ny, r->y[1] + 10.0f * s, r->y[e] + 30.0f * s, k->shy};
+    gfx_fill_quad(xs, ys, RGB(185, 20, 40));
+    gfx_line(k->nx, k->ny, k->shx, k->shy, 3.0f * s, RGB(120, 10, 25));
+}
+
+/* shades across the front of the face, a crown on top */
+static void draw_head_gear(const skel_t *k, float s, uint8_t gear)
+{
+    const float a = k->head_ang;                       /* up through the crown */
+    const float ux = sinf(a), uy = cosf(a);            /* up */
+    const float fx = sinf(a - 1.5708f), fy = cosf(a - 1.5708f);   /* forward (the face) */
+    const float R = HEAD_R * s;
+    if (gear & STICK_GEAR_SHADES) {
+        const float ex = k->headx + ux * R * 0.18f, ey = k->heady + uy * R * 0.18f;
+        gfx_line(ex + fx * R * 0.15f, ey + fy * R * 0.15f, ex + fx * R * 1.02f, ey + fy * R * 1.02f, 3.4f * s, RGB(15, 15, 20));
+        gfx_fill_circle(ex + fx * R * 0.75f + ux * 1.0f, ey + fy * R * 0.75f + uy * 1.0f, 0.9f * s, RGB(200, 230, 255));
+    }
+    if (gear & STICK_GEAR_CROWN) {
+        const uint16_t gold = RGB(255, 200, 40);
+        const float cx = k->headx + ux * R * 0.92f, cy = k->heady + uy * R * 0.92f;
+        gfx_line(cx - fx * R * 0.7f, cy - fy * R * 0.7f, cx + fx * R * 0.7f, cy + fy * R * 0.7f, 3.0f * s, gold);
+        for (int i = -1; i <= 1; i++) {
+            const float bx = cx + fx * R * 0.6f * i, by = cy + fy * R * 0.6f * i;
+            const float tx = bx + ux * R * 0.6f, ty = by + uy * R * 0.6f;
+            gfx_line(bx, by, tx, ty, 2.2f * s, gold);
+            gfx_fill_circle(tx, ty, 1.3f * s, RGB(255, 80, 80));
+        }
+    }
 }
 
 void stick_shadow(float x, float y_feet, float scale)
@@ -129,12 +169,17 @@ void stick_draw_rot(float hx, float hy, float s, const stick_pose_t *p, float ro
     const stick_ribbon_t *rib = s_st.ribbon;
     s_st.band = 0;   /* style applies to one figure only */
     s_st.ribbon = NULL;
+    /* trophy gear: only on the figure in the player's own headband */
+    const uint8_t gear = (band && band == s_st.player_band) ? s_st.player_gear : 0;
 
+    if (gear & STICK_GEAR_CAPE) {
+        draw_cape(&k, rib, s);
+    }
     /* far side first, then torso, head, near side */
     draw_leg(&k, 0, s, far);
     draw_arm(&k, 0, s, far);
     if (band) {
-        draw_ribbon(rib, s, darker(band));
+        draw_ribbon(rib, s, darker(band), (gear & STICK_GEAR_RAINBOW) != 0);
     }
     seg(hx, hy, k.shx, k.shy, W_TORSO * 0.9f * s, W_TORSO * s, body);
     gfx_fill_circle(hx, hy, W_THIGH * 0.62f * s, body);             /* pelvis */
@@ -148,6 +193,9 @@ void stick_draw_rot(float hx, float hy, float s, const stick_pose_t *p, float ro
         limb_end(cx, cy, a + 1.5708f, HEAD_R * 0.95f * s, &ax, &ay);
         limb_end(cx, cy, a - 1.5708f, HEAD_R * 0.95f * s, &bx, &by);
         gfx_line(ax, ay, bx, by, 3.2f * s, band);
+    }
+    if (gear) {
+        draw_head_gear(&k, s, gear);
     }
     draw_leg(&k, 1, s, body);
     draw_arm(&k, 1, s, body);
@@ -231,6 +279,11 @@ void stick_ribbon_follow(stick_ribbon_t *r, float x, float y_feet, float s, cons
                          float air_vx, float air_vy, float dt)
 {
     stick_ribbon_follow_rot(r, x, y_feet - (THIGH + SHIN) * s * 0.96f + p->hip_dy * s, s, p, 0.0f, air_vx, air_vy, dt);
+}
+
+void stick_player_gear(uint8_t bits)
+{
+    s_st.player_gear = bits;
 }
 
 void stick_player_set(uint16_t body, uint16_t band)

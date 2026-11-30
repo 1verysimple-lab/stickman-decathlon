@@ -41,6 +41,15 @@ void stick_ribbon_follow_rot(stick_ribbon_t *r, float hx, float hy, float s, con
 /** Faded "smear" copy of the figure for fast moves (spins, flips). */
 void stick_draw_ghost(float hx, float hy, float s, const stick_pose_t *p, float rot, uint16_t col, uint8_t alpha);
 
+/** Trophy gear the player wears (bits, same order as gear_id_t in trophies.h).
+ *  Drawn on the figure styled with the player's headband colour only. */
+#define STICK_GEAR_SHADES  0x01
+#define STICK_GEAR_CAPE    0x02
+#define STICK_GEAR_RAINBOW 0x04
+#define STICK_GEAR_GOLD    0x08   /* the app turns the headband gold */
+#define STICK_GEAR_CROWN   0x10
+void stick_player_gear(uint8_t bits);
+
 /** The athlete's colours (the active player's nation), set by the app. */
 void stick_player_set(uint16_t body, uint16_t band);
 uint16_t stick_player_body(void);
