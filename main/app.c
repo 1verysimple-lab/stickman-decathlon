@@ -36,6 +36,7 @@
 #include "players.h"
 #include "rewind.h"
 #include "online.h"
+#include "ghost.h"
 
 static const char *TAG = "app";
 
@@ -129,6 +130,26 @@ static const char *my_name(void)
 {
     const player_t *p = me();
     return p ? p->name : "YOU";
+}
+
+static const char *my_cc(void);
+
+/* profile slot of the athlete whose turn it is (-1 = nobody signed up) */
+static int my_slot(void)
+{
+    return A.nlu > 0 ? A.lu[A.turn] : player_active_index();
+}
+
+/* this athlete's best in an event from the local records, or -1 */
+static float my_pb(int ev)
+{
+    const score_table_t *t = scores_get(ev);
+    for (int i = 0; i < t->n; i++) {   /* sorted best first */
+        if (!strcmp(t->e[i].name, my_name()) && t->e[i].country == my_country()) {
+            return t->e[i].perf;
+        }
+    }
+    return -1.0f;
 }
 
 static const player_t *lu_player(int i)
@@ -407,6 +428,9 @@ static void finish_event(void)
 {
     const event_def_t *ev = g_events[A.ev];
     A.perf = ev->result();
+    if (A.perf > 0.0f && my_cc()) {
+        ghost_finish(A.ev, my_slot(), A.perf, my_name(), my_cc());
+    }
     A.pts = event_points(ev, A.perf);
     A.rank = A.perf >= 0.0f ? scores_submit(A.ev, A.perf, A.pts, my_name(), my_country()) : -1;
     A.place = (ev->place && A.perf >= 0.0f) ? ev->place() : 0;
@@ -667,12 +691,16 @@ static void update(float dt)
                 const float rec = A.opp == OPP_PB ? -1.0f
                                   : online_record(g_events[A.ev], A.opp, my_cc(), who, sizeof(who));
                 arena_set_target(rec, s_opp_short[A.opp], who);
-                if (A.ev == EV_KAYAK && rec > 0.0f) {
-                    /* the kayak has a CPU ladder: pick the level nearest the record */
+                /* ghost racing: the recorded run of that record (or your PB) */
+                ghost_select(A.ev, A.opp, my_slot(), my_name(), my_cc() ? my_cc() : "");
+                ghost_rec_begin();
+                const float pace = rec > 0.0f ? rec : my_pb(EV_KAYAK);
+                if (A.ev == EV_KAYAK && pace > 0.0f) {
+                    /* no ghost yet: the CPU paces itself on the record or your PB */
                     static const int secs[10] = {66, 60, 55, 50, 47, 43, 39, 37, 35, 33};
                     int best = 0;
                     for (int i = 1; i < 10; i++) {
-                        if (fabsf(secs[i] - rec) < fabsf(secs[best] - rec)) {
+                        if (fabsf(secs[i] - pace) < fabsf(secs[best] - pace)) {
                             best = i;
                         }
                     }
@@ -972,13 +1000,7 @@ static void update(float dt)
             audio_enable(!audio_enabled());
             kayak_save_prefs();
             click();
-        } else if (hit((rect_t){56, 196, 70, 52})) {
-            kayak_set_level(kayak_get_level() - 1);
-            click();
-        } else if (hit((rect_t){354, 196, 70, 52})) {
-            kayak_set_level(kayak_get_level() + 1);
-            click();
-        } else if (hit((rect_t){120, 286, 240, 48})) {
+        } else if (hit((rect_t){120, 196, 240, 52})) {
             click();
             online_ack();
             go(SC_ONLINE);
@@ -1498,19 +1520,14 @@ static void render_settings(void)
     gfx_text(56, 76, "FEEL", 2, C_GREY);
     button((rect_t){56, 96, 178, 52}, board_haptics_enabled() ? "BUZZ ON" : "BUZZ OFF", board_haptics_enabled(), C_GREEN);
     button((rect_t){246, 96, 178, 52}, audio_enabled() ? "SOUND ON" : "SOUND OFF", audio_enabled(), C_GREEN);
-    gfx_text(56, 176, "KAYAK RIVAL LEVEL", 2, C_GREY);
-    button((rect_t){56, 196, 70, 52}, "-", false, C_GOLD);
-    button((rect_t){354, 196, 70, 52}, "+", false, C_GOLD);
-    snprintf(buf, sizeof(buf), "LV %d", kayak_get_level());
-    gfx_text_c(240, 210, buf, 3, C_GOLD);
-    static const int secs[10] = {66, 60, 55, 50, 47, 43, 39, 37, 35, 33};
-    snprintf(buf, sizeof(buf), "~%d S PER 200 M", secs[kayak_get_level() - 1]);
-    gfx_text_c(240, 262, buf, 2, C_WHITE);
+    gfx_text(56, 176, "RECORDS, GHOSTS, UPDATES", 2, C_GREY);
     if (online_update_available()) {
-        button((rect_t){120, 286, 240, 48}, "ONLINE: UPDATE!", true, C_GOLD);
+        button((rect_t){120, 196, 240, 52}, "ONLINE: UPDATE!", true, C_GOLD);
     } else {
-        button((rect_t){120, 286, 240, 48}, "ONLINE", false, C_CYAN);
+        button((rect_t){120, 196, 240, 52}, "ONLINE", false, C_CYAN);
     }
+    gfx_text_c(240, 276, "RACES HAVE GHOSTS: PICK MY PB, NATION,", 1, C_GREY);
+    gfx_text_c(240, 290, "REGION OR WORLD BEFORE THE START", 1, C_GREY);
     gfx_text_c(240, 346, "ANTHEM MELODIES: NATIONAL ANTHEMS OF", 1, C_GREY);
     gfx_text_c(240, 360, "THE WORLD BY MAICARONS - CC BY 4.0", 1, C_GREY);
     snprintf(buf, sizeof(buf), "FIRMWARE %s", esp_app_get_description()->version);
@@ -1842,6 +1859,7 @@ void app_run(void)
     A.jog_x = -40;
     players_init();
     online_init();
+    ghost_init();
     go(SC_MENU);
     if (!player_active()) {
         open_editor(0);   /* first boot: sign up an athlete */

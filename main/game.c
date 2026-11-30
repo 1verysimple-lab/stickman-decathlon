@@ -23,6 +23,7 @@
 #include "sprites.h"   /* generated from the PNGs in art/ at build time */
 #include "event.h"
 #include "rewind.h"
+#include "ghost.h"
 
 
 /* ---------- tuning ---------- */
@@ -799,9 +800,17 @@ static void update(float dt)
             G.done = true;
             break;
         }
-        cpu_update(dt);
         physics(&G.me, dt, true);
-        physics(&G.cpu, dt, false);
+        if (ghost_active()) {
+            /* the rival boat is the ghost: exactly the recorded run, paddling along */
+            const float nd = ghost_dist(ghost_active(), G.race_t);
+            G.cpu.v = dt > 0.0f ? (nd - G.cpu.d) / dt : 0.0f;
+            G.cpu.d = nd;
+            G.cpu.paddle = sinf(G.race_t * 6.5f) * 0.8f;
+        } else {
+            cpu_update(dt);
+            physics(&G.cpu, dt, false);
+        }
 
         if (G.me.v > G.max_speed) G.max_speed = G.me.v;
 
@@ -839,7 +848,10 @@ static void update(float dt)
         float target = clampf(rel / (tilt_th() * 1.5f), -1.0f, 1.0f);
         G.me.paddle += (target - G.me.paddle) * fminf(1.0f, dt * 20.0f);
 
-        /* Record ghost trajectory every 0.5 s. */
+        if (G.st == ST_RACE && G.me.fin < 0.0f) {
+            ghost_rec(G.race_t, G.me.d);
+        }
+        /* (old kayak-only PB trace, kept for the save format) */
         if (G.st == ST_RACE && G.race_t >= G.rec_next_t && G.rec_len < GHOST_MAX_SAMPLES) {
             G.rec_dm[G.rec_len++] = (uint16_t)clampf(G.me.d * 10.0f, 0.0f, 65000.0f);
             G.rec_next_t += GHOST_DT;
@@ -1075,21 +1087,6 @@ static void draw_kayak(const boat_t *b, const sprite_t *upright, const sprite_t 
     gfx_sprite_rot_alpha(&spr_paddle, cx, sy + PADDLE_DY, b->yaw + b->paddle * 0.55f, alpha);
 }
 
-static void draw_ghost_kayak(void)
-{
-    if (G.save.ghost_len < 2) return;
-    if (G.st != ST_RACE && G.st != ST_FINISH) return;
-
-    float gd = storage_ghost_dist(&G.save, G.race_t);
-    float sy = sy_of(gd);
-    const float hl = spr_kayak_player.h * 0.5f;
-    if (sy + hl < gfx_clip_y0() || sy - hl > gfx_clip_y1()) return;
-
-    float gpad = sinf(G.race_t * 6.5f) * 0.65f;
-    gfx_sprite_alpha(&spr_kayak_player, LANE_ME + 18.0f, sy, 96);
-    gfx_sprite_rot_alpha(&spr_paddle, LANE_ME + 18.0f, sy + PADDLE_DY, gpad * 0.55f, 96);
-}
-
 static bool cpu_on_screen(float sy)
 {
     return sy > -40.0f && sy < LCD_H + 40.0f;
@@ -1172,14 +1169,13 @@ static void draw_hud(void)
                 gfx_fill_rect(412 + i * 6, 14 + j * 6, 6, 6, ((i + j) & 1) ? C_BLACK : C_WHITE);
             }
         }
-        /* Ghost PB dot */
-        if (G.save.ghost_len >= 2 && (G.st == ST_RACE || G.st == ST_FINISH)) {
-            float gd = storage_ghost_dist(&G.save, G.race_t);
-            gfx_fill_circle_alpha(70.0f + 340.0f * clampf(gd / RACE_LEN, 0.0f, 1.0f), 20.0f, 6.0f, C_CYAN, 150);
-        }
         /* Rival dot (art/cpu_dot.png!) */
         {
-            gfx_sprite(rival_dot_sprite(), 70.0f + 340.0f * clampf(G.cpu.d / RACE_LEN, 0.0f, 1.0f), 20.0f);
+            if (ghost_active()) {
+                gfx_fill_circle_alpha(70.0f + 340.0f * clampf(G.cpu.d / RACE_LEN, 0.0f, 1.0f), 20.0f, 7.0f, GHOST_COL, 200);
+            } else {
+                gfx_sprite(rival_dot_sprite(), 70.0f + 340.0f * clampf(G.cpu.d / RACE_LEN, 0.0f, 1.0f), 20.0f);
+            }
         }
         /* Player gold dot */
         gfx_sprite(&spr_dot_me, 70.0f + 340.0f * clampf(G.me.d / RACE_LEN, 0.0f, 1.0f), 20.0f);
@@ -1190,8 +1186,13 @@ static void draw_hud(void)
         snprintf(buf, sizeof(buf), "%.1f", t);
         gfx_text(18, 38, buf, 3, C_WHITE);
 
-        snprintf(buf, sizeof(buf), "LV %d", G.level);
-        gfx_text(LCD_W - 18 - gfx_text_width(buf, 3), 38, buf, 3, C_YELLOW);
+        if (ghost_active()) {
+            snprintf(buf, sizeof(buf), "%s", ghost_label());
+            gfx_text(LCD_W - 18 - gfx_text_width(buf, 2), 42, buf, 2, GHOST_COL);
+        } else {
+            snprintf(buf, sizeof(buf), "LV %d", G.level);
+            gfx_text(LCD_W - 18 - gfx_text_width(buf, 3), 38, buf, 3, C_YELLOW);
+        }
 
         snprintf(buf, sizeof(buf), "%.1f M/S", G.me.v);
         gfx_text(18, 404, buf, 2, G.surge_t > 0.0f ? C_GOLD : C_WHITE);
@@ -1266,8 +1267,13 @@ static void draw_overlay(void)
             gfx_text_c(240, 290, "FALSE START!", 3, C_RED);
         } else {
             gfx_text_c(240, 290, "HOLD STEADY", 3, C_YELLOW);
-            snprintf(buf, sizeof(buf), "VS %s (LV %d)", rival_name(G.rival), G.level);
-            gfx_text_c(240, 330, buf, 2, rival_color(G.rival));
+            if (ghost_active()) {
+                snprintf(buf, sizeof(buf), "VS GHOST: %s", ghost_label());
+                gfx_text_c(240, 330, buf, 2, GHOST_COL);
+            } else {
+                snprintf(buf, sizeof(buf), "VS %s (LV %d)", rival_name(G.rival), G.level);
+                gfx_text_c(240, 330, buf, 2, rival_color(G.rival));
+            }
         }
         break;
     }
@@ -1331,6 +1337,15 @@ static void draw_overlay(void)
 
 static void draw_rival_kayak(void)
 {
+    if (ghost_active()) {
+        /* see-through copy of a real run, with its name */
+        draw_kayak(&G.cpu, &spr_kayak_player, &spr_kayak_player_0, &spr_kayak_player_1, 110, false);
+        const float sy = sy_of(G.cpu.d);
+        if (sy > 20.0f && sy < LCD_H - 20.0f) {
+            gfx_text_c((int)G.cpu.x, (int)sy - 50, ghost_label(), 1, GHOST_COL);
+        }
+        return;
+    }
     if (G.rival == RIVAL_METRONOME) {
         draw_kayak(&G.cpu, &spr_kayak_cpu, &spr_kayak_cpu_0, &spr_kayak_cpu_1, 255, false);
     } else if (G.rival == RIVAL_SPRINTER) {
@@ -1344,7 +1359,6 @@ static void render(void)
 {
     draw_world();
     draw_rings();
-    draw_ghost_kayak();
     draw_rival_kayak();
     draw_kayak(&G.me, &spr_kayak_player, &spr_kayak_player_0, &spr_kayak_player_1, 255,
                G.surge_t > 0.0f || G.combo >= 5);

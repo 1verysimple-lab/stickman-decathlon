@@ -35,3 +35,15 @@ CREATE TABLE IF NOT EXISTS reglog (
   n   INTEGER NOT NULL,
   PRIMARY KEY (iph, day)
 );
+
+-- ghost racing: the run behind an athlete's best in a race (distance every 0.2 s)
+CREATE TABLE IF NOT EXISTS ghosts (
+  device TEXT NOT NULL,
+  tag    TEXT NOT NULL,
+  ev     TEXT NOT NULL,
+  rules  INTEGER NOT NULL,
+  perf   REAL NOT NULL,                -- finish time, s
+  data   TEXT NOT NULL,                -- one char per sample: '0' + decimetres gained
+  at     INTEGER NOT NULL,
+  PRIMARY KEY (device, tag, ev, rules)
+);

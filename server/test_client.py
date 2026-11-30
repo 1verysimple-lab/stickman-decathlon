@@ -52,6 +52,10 @@ st, _ = req("POST", "/v1/register", f"T {t}\nP 12345\n")
 check(st == 400, "register with bad proof-of-work is refused")
 
 
+# a 100 m ghost: 63 samples (12.4 s), 99.2 m
+GOOD_GHOST = "0" + "@" * 62
+
+
 def sync(lines, ccs="se de", key_override=None):
     st, b = req("GET", "/v1/time")
     now = int(b.split()[1])
@@ -63,8 +67,14 @@ def sync(lines, ccs="se de", key_override=None):
 st, body = sync(["S 100m 1 BLUES se 12.340\n", "S swim 1 BLUES se 19.840\n", "S javelin 1 ANNA_B de 61.200\n",
                  "S 100m 1 FAST se 3.000\n",          # impossible -> dropped
                  "S 100m 1 SHITHEAD se 12.0\n",       # rude -> dropped
-                 "S nope 1 BLUES se 1\n"])            # unknown event -> dropped
+                 "S nope 1 BLUES se 1\n",             # unknown event -> dropped
+                 "G 100m 1 BLUES se 12.340 " + GOOD_GHOST + "\n",      # matches the 12.34 -> kept
+                 "G swim 1 BLUES se 19.840 0" + "5" * 99 + "\n",       # only 49.5 m of 200 -> refused
+                 "G 100m 1 ANNA_B de 12.340 " + GOOD_GHOST + "\n"])    # no such score -> refused
 check(st == 200 and body.startswith("OK 3"), f"sync accepted 3 of 6 ({body.splitlines()[0] if body else st})")
+check(f"G W 100m 1 - BLUES se 12.34 {GOOD_GHOST}" in body, "world ghost comes back")
+check(f"G N 100m 1 se BLUES se 12.34 {GOOD_GHOST}" in body, "nation ghost comes back")
+check("G W swim" not in body and "ANNA_B de 12.34" not in body, "bad ghosts are refused")
 check("E 100m 1" in body and "W 12.34 BLUES se" in body, "world record comes back")
 check("N se 12.34 BLUES" in body, "nation record comes back")
 check("R se 12.34 BLUES se" in body and "R de 61.2 ANNA_B de" in body, "region records come back")

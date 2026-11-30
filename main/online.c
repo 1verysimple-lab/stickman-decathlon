@@ -24,6 +24,7 @@
 #include "countries.h"
 #include "players.h"
 #include "online.h"
+#include "ghost.h"
 
 static const char *TAG = "online";
 
@@ -36,8 +37,9 @@ static const char *TAG = "online";
 
 #define CONNECT_TIMEOUT_MS 25000
 #define HTTP_TIMEOUT_MS    10000
-#define RESP_MAX           6144
+#define RESP_MAX           32768   /* the reply carries record ghosts too */
 #define POW_BITS           18
+#define BODY_MAX           20480   /* sync upload: records + PB ghosts */
 #define DECA_RULES         1       /* decathlon totals ("deca"): bump if the points tables change */
 /* firmware updates come from the website (GitHub Pages): version.json + the app image */
 #define UPDATE_BASE "https://1verysimple-lab.github.io/stickman-decathlon/firmware/"
@@ -489,8 +491,19 @@ static bool parse_reply(lb_cache_t *c)
     memset(c, 0, sizeof(*c));
     lb_event_t *e = NULL;
     char *save = NULL;
+    ghost_downloads_clear();
     for (char *line = strtok_r(O.resp, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
         char a[16], b[16], d[16], f[16];
+        if (line[0] == 'G' && line[1] == ' ') {
+            /* G <W|N|R> <ev> <rules> <askcc|-> <tag> <cc> <fin> <data>: a record holder's ghost */
+            char kind, gev[12], ask[4], tag[12], cc[4];
+            int rules, used = 0;
+            float fin;
+            if (sscanf(line, "G %c %11s %d %3s %11s %3s %f %n", &kind, gev, &rules, ask, tag, cc, &fin, &used) == 7 && used > 0) {
+                ghost_download(kind, gev, rules, ask, tag, cc, fin, line + used);
+            }
+            continue;
+        }
         if (line[0] == 'E' && sscanf(line, "E %7s %15s", a, b) == 2 && c->n < EV_COUNT) {
             e = &c->ev[c->n++];
             snprintf(e->key, sizeof(e->key), "%.7s", a);
@@ -532,7 +545,7 @@ static bool do_sync(void)
 {
     bool ok = false;
     lb_cache_t *fresh = heap_caps_calloc(1, sizeof(lb_cache_t), MALLOC_CAP_SPIRAM);
-    char *body = heap_caps_malloc(4096, MALLOC_CAP_SPIRAM);
+    char *body = heap_caps_malloc(BODY_MAX, MALLOC_CAP_SPIRAM);
     O.resp = heap_caps_malloc(RESP_MAX, MALLOC_CAP_SPIRAM);
     if (!fresh || !body || !O.resp) {
         O.msg = "OUT OF MEMORY";
@@ -578,7 +591,7 @@ static bool do_sync(void)
             O.msg = O.cancel ? "CANCELLED" : "REGISTER FAILED";
             goto close;
         }
-        snprintf(body, 4096, "T %lu\nP %lu\n", (unsigned long)now, (unsigned long)nonce);
+        snprintf(body, BODY_MAX, "T %lu\nP %lu\n", (unsigned long)now, (unsigned long)nonce);
         char id[40] = {0}, key[72] = {0};
         if (http(c, HTTP_METHOD_POST, "/v1/register", body, NULL) != 200 ||
                 sscanf(O.resp, "ID %39s KEY %71s", id, key) != 2 || strlen(id) != 32 || strlen(key) != 64) {
@@ -599,7 +612,7 @@ static bool do_sync(void)
     O.prog = 0.65f;
     char ccs[48];
     my_countries(ccs, sizeof(ccs));
-    int len = snprintf(body, 4096, "T %lu\nFW %s\nC %s\n", (unsigned long)now, esp_app_get_description()->version, ccs);
+    int len = snprintf(body, BODY_MAX, "T %lu\nFW %s\nC %s\n", (unsigned long)now, esp_app_get_description()->version, ccs);
     for (int ev = 0; ev < EV_COUNT && len < 3900; ev++) {
         const event_def_t *d = g_events[ev];
         const score_table_t *t = scores_get(ev);
@@ -625,7 +638,7 @@ static bool do_sync(void)
                     *p = '_';
                 }
             }
-            len += snprintf(body + len, 4096 - len, "S %s %d %s %s %.3f\n", d->key, d->rules, tag,
+            len += snprintf(body + len, BODY_MAX - len, "S %s %d %s %s %.3f\n", d->key, d->rules, tag,
                             g_countries[e->country].code, e->perf);
         }
     }
@@ -648,10 +661,12 @@ static bool do_sync(void)
                     *p = '_';
                 }
             }
-            len += snprintf(body + len, 4096 - len, "S deca %d %s %s %ld\n", DECA_RULES, tag,
+            len += snprintf(body + len, BODY_MAX - len, "S deca %d %s %s %ld\n", DECA_RULES, tag,
                             g_countries[e->country].code, (long)e->pts);
         }
     }
+    /* PB ghosts that haven't been uploaded yet */
+    len += ghost_upload_lines(body + len, BODY_MAX - len - 1);
     uint8_t key[32], mac[32];
     for (int i = 0; i < 32; i++) {
         unsigned v;
@@ -671,6 +686,8 @@ static bool do_sync(void)
         }
         goto close;
     }
+
+    ghost_upload_done();   /* the server has them now */
 
     /* 4. save the fresh records */
     O.msg = "SAVING RECORDS...";

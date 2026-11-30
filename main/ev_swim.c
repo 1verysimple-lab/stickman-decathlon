@@ -17,6 +17,7 @@
 #include "event.h"
 #include "rewind.h"
 #include "arena.h"
+#include "ghost.h"
 
 static const char *TAG = "swim";
 
@@ -73,6 +74,9 @@ static void start(void)
         W.rv[i].col = c[i];
         W.rv[i].lane = lane[i];
     }
+    if (ghost_active()) {
+        W.rv[1].col = GHOST_COL;   /* the middle-lane rival replays the ghost */
+    }
     msg("TAKE YOUR MARKS", C_WHITE, 99.0f);
     audio_set_water_level(0.0f);
 }
@@ -108,6 +112,7 @@ static bool update(float dt, const ev_input_t *in)
                 W.dir = W.b.deg > 0.0f ? 1 : -1;   /* whichever way you set off */
             }
             const float d = my_dist();
+            ghost_rec(W.race_t, d);
             const int lap = (int)(d / LAP_M);
             if (lap > W.lap) {
                 W.lap = lap;
@@ -165,7 +170,13 @@ static bool update(float dt, const ev_input_t *in)
             }
         }
         for (int i = 0; i < NRIVAL; i++) {
-            if (W.rv[i].fin < 0.0f) {
+            const ghost_t *g = i == 1 ? ghost_active() : NULL;
+            if (g) {
+                W.rv[i].d = fminf(ghost_dist(g, W.race_t), DIST + 2.0f);
+                if (W.rv[i].fin < 0.0f && W.race_t >= g->fin) {
+                    W.rv[i].fin = g->fin;
+                }
+            } else if (W.rv[i].fin < 0.0f) {
                 /* quick start, then steady pace */
                 const float tt = W.race_t;
                 const float tau = 1.2f, T = W.rv[i].T;
@@ -201,8 +212,13 @@ static void render(void)
         const float a = dir * (W.rv[i].d / LAP_M) * 6.28318f;
         const float r = rm + W.rv[i].lane;
         const float x = RING_CX + sinf(a) * r, y = RING_CY - cosf(a) * r;
-        gfx_fill_circle(x, y, 9.0f, C_BLACK);
-        gfx_fill_circle(x, y, 7.5f, W.rv[i].col);
+        if (i == 1 && ghost_active()) {
+            gfx_fill_circle_alpha(x, y, 9.5f, GHOST_COL, 150);
+            gfx_text_c((int)x, (int)y - 22, ghost_label(), 1, GHOST_COL);
+        } else {
+            gfx_fill_circle(x, y, 9.0f, C_BLACK);
+            gfx_fill_circle(x, y, 7.5f, W.rv[i].col);
+        }
     }
 
     for (int i = 0; i < NBUB; i++) {

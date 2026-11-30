@@ -44,6 +44,11 @@ const REGIONS = {
 const REGION_OF = {};
 for (const [r, list] of Object.entries(REGIONS)) for (const cc of list) REGION_OF[cc] = r;
 
+// ghost racing: the four races, with their distance in decimetres
+const RACE_DM = { "100m": 1000, "cycle": 7500, "swim": 2000, "kayak": 2000 };
+const GHOST_DT = 0.2;          // seconds per sample
+const MAX_GHOSTS = 40;         // per sync
+
 const POW_BITS = 18;
 const TIME_WINDOW = 600;      // seconds either way
 const SYNC_GAP = 30;          // seconds between syncs per board
@@ -93,7 +98,7 @@ function fields(body) {
     const sp = line.indexOf(" ");
     if (sp > 0) {
       const k = line.slice(0, sp);
-      if (k === "S") (out.S ||= []).push(line.slice(sp + 1));
+      if (k === "S" || k === "G") (out[k] ||= []).push(line.slice(sp + 1));
       else out[k] = line.slice(sp + 1).trim();
     }
   }
@@ -106,6 +111,16 @@ function cleanTag(raw) {
   const squashed = tag.replace(/[^A-Z]/g, "");
   if (BAD_WORDS.some((w) => squashed.includes(w))) return null;
   return tag.trim();
+}
+
+/* A ghost: one char per 0.2 s ('0' + decimetres gained, 0..63). It must cover the
+ * whole race, and last as long as the time it claims. */
+function validGhost(ev, fin, data) {
+  if (!/^[0-o]{5,800}$/.test(data) || !Number.isFinite(fin)) return false;
+  let sum = 0;
+  for (let i = 0; i < data.length; i++) sum += data.charCodeAt(i) - 48;
+  const span = (data.length - 1) * GHOST_DT;
+  return sum >= RACE_DM[ev] * 0.95 && sum <= RACE_DM[ev] * 1.15 && span >= fin - 0.3 && span <= fin + 0.7;
 }
 
 /* ---------------- handlers ---------------- */
@@ -136,7 +151,7 @@ async function register(req, env) {
 async function sync(req, env) {
   const id = req.headers.get("x-dev") || "", sig = (req.headers.get("x-sig") || "").toLowerCase();
   const body = await req.text();
-  if (!/^[0-9a-f]{32}$/.test(id) || !/^[0-9a-f]{64}$/.test(sig) || body.length > 6000) return text("ERR bad", 400);
+  if (!/^[0-9a-f]{32}$/.test(id) || !/^[0-9a-f]{64}$/.test(sig) || body.length > 24000) return text("ERR bad", 400);
   const dev = await env.DB.prepare("SELECT key, last_sync, last_t, banned FROM devices WHERE id = ?").bind(id).first();
   if (!dev) return text("ERR unknown", 401);
   if (!safeEqual(await hmacHex(dev.key, body), sig)) return text("ERR sig", 401);
@@ -168,6 +183,20 @@ async function sync(req, env) {
   stmts.push(env.DB.prepare("UPDATE devices SET last_sync = ?, last_t = ? WHERE id = ?").bind(now(), t, id));
   await env.DB.batch(stmts);
 
+  // ---- ghosts: keep one only if it is the run behind that athlete's stored best ----
+  for (const line of (f.G || []).slice(0, MAX_GHOSTS)) {
+    const [ev, rulesS, tagRaw, cc, finS, data] = line.trim().split(/\s+/);
+    const tag = cleanTag(tagRaw || ""), rules = parseInt(rulesS, 10), fin = parseFloat(finS);
+    if (!RACE_DM[ev] || !tag || !REGION_OF[cc] || !validGhost(ev, fin, data || "")) continue;
+    const best = await env.DB.prepare("SELECT perf FROM scores WHERE device = ? AND tag = ? AND ev = ? AND rules = ?")
+      .bind(id, tag, ev, rules).first();
+    if (!best || Math.abs(best.perf - fin) > 0.011) continue;
+    await env.DB.prepare(
+      `INSERT INTO ghosts (device, tag, ev, rules, perf, data, at) VALUES (?,?,?,?,?,?,?)
+       ON CONFLICT (device, tag, ev, rules) DO UPDATE SET perf = excluded.perf, data = excluded.data, at = excluded.at`
+    ).bind(id, tag, ev, rules, fin, data, now()).run();
+  }
+
   // ---- records back: newest rules per event, world top 3, nation + region bests ----
   const ccs = [...new Set((f.C || "").split(/\s+/).filter((c) => REGION_OF[c]))].slice(0, 8);
   const regions = [...new Set(ccs.map((c) => REGION_OF[c]))];
@@ -189,6 +218,16 @@ async function sync(req, env) {
         "SELECT perf, tag, cc FROM scores WHERE ev = ? AND rules = ? AND region = ? ORDER BY sk LIMIT 1").bind(ev, rules, reg).first();
       const asker = ccs.find((c) => REGION_OF[c] === reg);
       if (r) out += `R ${asker} ${r.perf} ${r.tag.replace(/ /g, "_")} ${r.cc}\n`;
+    }
+    // ghosts of the fastest runs that have one: world, each nation, each region
+    if (RACE_DM[ev]) {
+      const G = (where, ...args) => env.DB.prepare(
+        `SELECT g.tag, g.perf, g.data, s.cc FROM ghosts g JOIN scores s USING (device, tag, ev, rules)
+          WHERE g.ev = ? AND g.rules = ? ${where} ORDER BY g.perf LIMIT 1`).bind(ev, rules, ...args).first();
+      const line = (kind, ask, g) => g ? `G ${kind} ${ev} ${rules} ${ask} ${g.tag.replace(/ /g, "_")} ${g.cc} ${g.perf} ${g.data}\n` : "";
+      out += line("W", "-", await G(""));
+      for (const cc of ccs) out += line("N", cc, await G("AND s.cc = ?", cc));
+      for (const reg of regions) out += line("R", ccs.find((c) => REGION_OF[c] === reg), await G("AND s.region = ?", reg));
     }
   }
   return text(out);

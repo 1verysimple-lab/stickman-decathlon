@@ -23,6 +23,7 @@
 #include "event.h"
 #include "rewind.h"
 #include "arena.h"
+#include "ghost.h"
 
 static const char *TAG = "cycle";
 
@@ -184,6 +185,9 @@ static void start(void)
         C.rv[i].fin = -1.0f;
         C.rv[i].col = col[i];
         C.rv[i].lane = lane[i];
+    }
+    if (ghost_active()) {
+        C.rv[0].col = GHOST_COL;   /* rival 0 replays the ghost */
     }
     msg("HOLD STILL", C_WHITE, 99.0f);
 }
@@ -426,6 +430,7 @@ static bool update(float dt, const ev_input_t *in)
                 audio_tone(880.0f, 1175.0f, 100, 0.4f);
             }
         }
+        ghost_rec(C.race_t, my_dist());
         if (my_dist() >= DIST) {
             C.fin = C.race_t;
             rewind_mark_finish();
@@ -455,7 +460,13 @@ static bool update(float dt, const ev_input_t *in)
 
     if (C.ph != PH_READY) {
         for (int i = 0; i < NRIVAL; i++) {
-            if (C.rv[i].fin < 0.0f) {
+            const ghost_t *g = i == 0 ? ghost_active() : NULL;
+            if (g) {
+                C.rv[i].d = ghost_dist(g, C.race_t);
+                if (C.rv[i].fin < 0.0f && C.race_t >= g->fin) {
+                    C.rv[i].fin = g->fin;
+                }
+            } else if (C.rv[i].fin < 0.0f) {
                 const float tt = C.race_t, tau = RIVAL_TAU;
                 C.rv[i].d = C.rv[i].vm * (tt - tau * (1.0f - expf(-tt / tau)));
                 if (C.rv[i].d >= DIST) {
@@ -593,6 +604,13 @@ static void render(void)
 
     for (int i = 0; i < NRIVAL; i++) {
         draw_rider(C.rv[i].d * M2PX, C.rv[i].lane, C.rv[i].col, C.race_t * 9.0f + i, false);
+    }
+    if (ghost_active()) {
+        float gx, gy, ghx, ghy;
+        oval_at(C.rv[0].d * M2PX, C.rv[0].lane, &gx, &gy, &ghx, &ghy, NULL);
+        if (arena_rows((int)gy - 34, (int)gy - 20)) {
+            gfx_text_c((int)gx, (int)gy - 32, ghost_label(), 1, GHOST_COL);
+        }
     }
     if (C.ph != PH_READY || C.t > 0.3f) {
         draw_rider(C.s, C.off, C_YELLOW, C.crank, true);

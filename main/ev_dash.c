@@ -22,6 +22,7 @@
 #include "event.h"
 #include "rewind.h"
 #include "arena.h"
+#include "ghost.h"
 
 static const char *TAG = "track";
 
@@ -67,6 +68,7 @@ typedef struct {
 static const float s_lane_feet[4] = {284, 334, 384, 434};
 static const float s_lane_scale[4] = {0.80f, 0.86f, 0.93f, 1.0f};
 #define ME_LANE 2
+#define GHOST_RV 1   /* the rival in lane 2 (just behind you) replays the ghost */
 
 static struct {
     const run_cfg_t *c;
@@ -141,6 +143,10 @@ static void setup_rivals(void)
         r->lane = lanes[i];
         r->phase = frand() * 6.28f;
         r->hop_t = -1.0f;
+    }
+    if (ghost_active()) {
+        D.rv[GHOST_RV].col = GHOST_COL;
+        D.rv[GHOST_RV].react = 0.0f;   /* the ghost's clock already includes its reaction */
     }
 }
 
@@ -376,6 +382,9 @@ static bool update(float dt, const ev_input_t *in)
             audio_tone(140.0f + 6.0f * m->v, 90.0f, 22, 0.18f);
         }
         D.step_ph = m->phase;
+        if (D.ph == PH_RUN && m->fin < 0.0f) {
+            ghost_rec(D.race_t, m->d);
+        }
 
         if (D.ph == PH_RUN && m->fin < 0.0f && m->d >= D.c->dist) {
             m->fin = D.race_t;
@@ -390,7 +399,16 @@ static bool update(float dt, const ev_input_t *in)
         for (int i = 0; i < NRIVAL; i++) {
             runner_t *r = &D.rv[i];
             const float t = D.race_t - r->react;
-            if (r->fin < 0.0f) {
+            const ghost_t *g = i == GHOST_RV ? ghost_active() : NULL;
+            if (g) {
+                /* the ghost: exactly the recorded run */
+                const float nd = D.ph >= PH_RUN ? ghost_dist(g, D.race_t) : 0.0f;
+                r->v = dt > 0.0f ? (nd - r->d) / dt : 0.0f;
+                r->d = nd;
+                if (r->fin < 0.0f && D.ph >= PH_RUN && D.race_t >= g->fin) {
+                    r->fin = g->fin;
+                }
+            } else if (r->fin < 0.0f) {
                 const float nd = profile_d(r->vmax, r->tau, t);
                 r->v = dt > 0.0f ? (nd - r->d) / dt : 0.0f;
                 r->d = nd;
@@ -538,7 +556,11 @@ static void draw_runner(const runner_t *r, bool me)
             }
         }
     }
+    const bool ghost = !me && r == &D.rv[GHOST_RV] && ghost_active();
     stick_draw(x, y - lift, s, &p, r->col, me ? C_WHITE : r->col);
+    if (ghost) {
+        gfx_text_c((int)x, (int)(y - lift - 124 * s), ghost_label(), 1, GHOST_COL);
+    }
     if (me && D.ph != PH_RUN) {
         gfx_text_c((int)x, (int)(y - 118 * s), "YOU", 2, C_YELLOW);
     }
