@@ -16,12 +16,74 @@ static void key_for(int ev, char *k)
     snprintf(k, 8, "hs%d", ev);
 }
 
+/* Could this result have been made under the event's current rules? Used once,
+ * for tables from before the board kept track of rules: swim rules 2 is a 50 m
+ * pool race (30 s and up); the old ring game's times were all well under that. */
+static bool fits_new_rules(int ev, const score_entry_t *e)
+{
+    return ev == EV_SWIM && e->perf >= 30.0f;
+}
+
+/* Each table remembers the event's rules version. When an event changes enough
+ * to bump it, its old local records go (they'd be uploaded as new-rules scores and
+ * pace the rivals on a different game). */
+static void check_rules(bool fresh)
+{
+    nvs_handle_t h;
+    if (nvs_open("deca", NVS_READWRITE, &h) != ESP_OK) {
+        return;
+    }
+    bool dirty = false;
+    for (int ev = 0; ev < EV_COUNT; ev++) {
+        if (!g_events[ev]) {
+            continue;
+        }
+        char k[8];
+        snprintf(k, sizeof(k), "rl%d", ev);
+        uint8_t was = 0;
+        const bool known = nvs_get_u8(h, k, &was) == ESP_OK;
+        if (!known) {
+            was = fresh ? (uint8_t)g_events[ev]->rules : 1;   /* new board: current; older tables: rules 1 */
+        }
+        if (was == g_events[ev]->rules) {
+            if (!known) {
+                nvs_set_u8(h, k, was);
+                dirty = true;
+            }
+            continue;
+        }
+        score_table_t *t = &s_tab[ev];
+        int n = 0;
+        for (int i = 0; i < t->n; i++) {
+            if (!known && fits_new_rules(ev, &t->e[i])) {
+                t->e[n++] = t->e[i];   /* already set under the new rules: keep */
+            }
+        }
+        ESP_LOGW(TAG, "%s: rules %u -> %d, kept %d of %d local records", g_events[ev]->key, was,
+                 g_events[ev]->rules, n, t->n);
+        memset(&t->e[n], 0, sizeof(score_entry_t) * (SCORES_TOP - n));
+        t->n = (uint8_t)n;
+        nvs_set_u8(h, k, (uint8_t)g_events[ev]->rules);
+        dirty = true;
+        nvs_close(h);
+        save(ev);
+        if (nvs_open("deca", NVS_READWRITE, &h) != ESP_OK) {
+            return;
+        }
+    }
+    if (dirty) {
+        nvs_commit(h);
+    }
+    nvs_close(h);
+}
+
 void scores_init(void)
 {
     /* nvs_flash_init() is done by storage_init(); calling again is harmless. */
     nvs_flash_init();
     nvs_handle_t h;
     if (nvs_open("deca", NVS_READONLY, &h) != ESP_OK) {
+        check_rules(true);   /* a brand-new board: its records are all current-rules */
         return;
     }
     for (int i = 0; i <= EV_COUNT; i++) {
@@ -81,6 +143,7 @@ void scores_init(void)
             nvs_close(h);
         }
     }
+    check_rules(false);
 }
 
 static void save(int ev)

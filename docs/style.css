@@ -14,6 +14,7 @@ h3 { margin: 0 0 6px; }
 .muted { color: var(--muted); }
 .small { font-size: 14px; }
 section, nav, footer { max-width: 1080px; margin: 0 auto; padding: 0 16px; }
+section#board { max-width: 1360px; }   /* room for the all-round table */
 section { padding-top: 64px; }
 .sub { color: var(--muted); margin-top: -8px; }
 
@@ -74,8 +75,8 @@ nav { display: flex; justify-content: space-between; align-items: center; paddin
 .ov-card li { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; border-top: 1px solid var(--line); color: #d5ddf5; }
 
 /* all-round table */
-.board.wide { min-width: 980px; font-size: 14px; }
-.board.wide th, .board.wide td { padding: 8px 9px; white-space: nowrap; }
+.board.wide { min-width: 900px; font-size: 14px; }
+.board.wide th, .board.wide td { padding: 8px 7px; white-space: nowrap; }
 .board.wide tr:first-child td { color: inherit; font-weight: 400; }
 .board.wide .who { position: sticky; left: 0; background: var(--panel); }
 .board.wide tr td.gold { color: var(--gold); font-weight: 800; }

@@ -172,6 +172,8 @@ async function sync(req, env) {
     const tag = cleanTag(tagRaw || "");
     if (!meta || !(rules >= 1 && rules <= 99) || !tag || !REGION_OF[cc] || !Number.isFinite(perf)) continue;
     if (perf < meta[1] || perf > meta[2]) continue;       // not humanly (stickmanly) possible
+    // rules-specific floors: swim 2 is a 50 m pool race (the old ring game's times were far quicker)
+    if (ev === "swim" && rules >= 2 && perf < 25) continue;
     const sk = meta[0] ? perf : -perf;
     stmts.push(env.DB.prepare(
       `INSERT INTO scores (device, tag, cc, region, ev, rules, perf, sk, fw, at) VALUES (?,?,?,?,?,?,?,?,?,?)

@@ -1,6 +1,6 @@
 {
-  "version": "1.5.0",
-  "app_bytes": 2252256,
-  "app_sha256": "40fa229dd0c47071696005d1667fec38ed3171363e470839448390c61ea7b5db",
+  "version": "1.5.1",
+  "app_bytes": 2253008,
+  "app_sha256": "05776538bae33ad2f085db1f2f5274fdb9d42cf665abb8774774640bc9651fc9",
   "full_offset": "0x2000"
 }

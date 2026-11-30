@@ -8,8 +8,9 @@
  *    a steady rhythm adds a bit more.
  *  - Energy: stroking faster than a cruise rhythm drains it, easing off lets
  *    it come back. Below a quarter you fade, so pace the 200 m.
- *  - Turns: at each wall you flip; push the board as you touch for a strong
- *    push-off (GOOD TURN), or drift off it slowly.
+ *  - Turns: coming into each wall, TAP the screen (from 3 m out until you've
+ *    flipped) for a PERFECT TURN and a strong push-off; miss it and it's an
+ *    average turn.
  * Three CPU swimmers in the other lanes; with a ghost, lane 2 swims its run.
  */
 
@@ -41,8 +42,10 @@ static const char *TAG = "swim";
 #define TIRED_AT    0.25f       /* below this you fade */
 #define START_G     1.5f        /* a push off the block (calm hands ~0.1 g) */
 #define FALSE_G     1.4f        /* moving this hard before the beep = false start */
-#define TURN_G      1.4f        /* push at the wall */
 #define TURN_T      0.6f        /* time at the wall for the flip */
+#define TURN_WIN_M  3.0f        /* the tap window opens this far from the wall */
+#define V_PERFECT   4.8f        /* push-off speed after a perfect turn */
+#define V_AVERAGE   3.0f        /* ... after an average one */
 #define FLIGHT_T    0.5f        /* dive: time in the air */
 
 /* ---------- layout ---------- */
@@ -82,7 +85,8 @@ static struct {
     float dive_m;               /* where you hit the water */
     int length;                 /* 0..3 */
     float turn_t;               /* >0: flipping at the wall */
-    bool turn_pushed;
+    bool turn_tapped;           /* tapped in the window for this wall */
+    bool turn_cued;             /* "TAP!" given for this wall */
     int good_turns;
     float tired_cue;
     float splash_t;             /* entry splash animation */
@@ -148,7 +152,7 @@ static void to_block(void)
 static void start(void)
 {
     memset(&W, 0, sizeof(W));
-    static const float T0[NRIVAL] = {44.0f, 50.0f, 57.0f};   /* beginner field */
+    static const float T0[NRIVAL] = {48.0f, 54.0f, 60.0f};   /* beginner field */
     float T[NRIVAL];
     arena_rival_times(EV_SWIM, T0, T);
     const uint16_t caps[NRIVAL] = {RGB(229, 57, 53), RGB(70, 200, 110), RGB(200, 90, 240)};
@@ -298,19 +302,35 @@ static bool update(float dt, const ev_input_t *in)
     case PH_SWIM: {
         W.race_t += dt;
         const float fade = W.energy >= TIRED_AT ? 1.0f : 0.55f + 0.45f * W.energy / TIRED_AT;
+        /* the turn window: from 3 m before the wall until the flip is done */
+        const bool tapped = in->tap || in->btn_ai || in->btn_boot;
+        const float to_wall = POOL_M * (W.length + 1) - W.me.d;
+        const bool window = W.turn_t > 0.0f || (W.length < LENGTHS - 1 && to_wall <= TURN_WIN_M);
+        if (window && !W.turn_cued) {
+            W.turn_cued = true;
+            cue(CUE_TAP);
+            msg("TAP!", C_CYAN, 0.7f);
+        }
+        if (window && tapped && !W.turn_tapped) {
+            W.turn_tapped = true;
+            audio_tone(900.0f, 1300.0f, 60, 0.35f);
+        }
         if (W.turn_t > 0.0f) {
-            /* flip at the wall: a push now gives a strong push-off */
+            /* flipping at the wall */
             W.turn_t -= dt;
-            if (!W.turn_pushed && dyn > TURN_G) {
-                W.turn_pushed = true;
-                W.me.v = fmaxf(W.me.v, 3.6f + 1.4f * arena_clampf((dyn - TURN_G) / 2.0f, 0.0f, 1.0f));
-                W.good_turns++;
-                msg("GOOD TURN!", C_GOLD, 0.8f);
-                audio_tone(700.0f, 1100.0f, 90, 0.4f);
-                board_vibrate(60);
-            }
-            if (W.turn_t <= 0.0f && !W.turn_pushed) {
-                W.me.v = fmaxf(W.me.v * 0.5f, 1.6f);   /* drifted off the wall */
+            if (W.turn_t <= 0.0f) {
+                if (W.turn_tapped) {
+                    W.me.v = V_PERFECT;
+                    W.good_turns++;
+                    msg("PERFECT TURN!", C_GOLD, 0.9f);
+                    audio_tone(700.0f, 1100.0f, 90, 0.4f);
+                    board_vibrate(60);
+                } else {
+                    W.me.v = V_AVERAGE;
+                    msg("TURN", C_WHITE, 0.6f);
+                }
+                W.turn_tapped = false;
+                W.turn_cued = false;
             }
             W.tr.t += dt;   /* strokes don't count mid-flip */
         } else {
@@ -337,7 +357,6 @@ static bool update(float dt, const ev_input_t *in)
                 }
             }
         }
-        const float prev = W.me.d;
         W.me.d += W.me.v * dt;
         W.me.stroke += dt * (2.0f + W.me.v * 0.9f);
         audio_set_water_level(0.15f + 0.35f * arena_clampf(W.me.v / VTOP, 0.0f, 1.0f));
@@ -346,16 +365,11 @@ static bool update(float dt, const ev_input_t *in)
         if (len > W.length && len < LENGTHS) {
             W.length = len;
             W.turn_t = TURN_T;
-            W.turn_pushed = false;
             W.me.v *= 0.4f;
-            cue(CUE_FLICK);
             if (W.length == LENGTHS - 1) {
                 audio_play(SND_BELL, 0.7f);
                 msg("LAST LENGTH!", C_GOLD, 1.0f);
             }
-        } else if (W.length < LENGTHS - 1 && prev < POOL_M * (W.length + 1) - 2.5f &&
-                   W.me.d >= POOL_M * (W.length + 1) - 2.5f) {
-            audio_tone(1200.0f, 1200.0f, 40, 0.25f);   /* the wall is coming */
         }
         ghost_rec(W.race_t, W.me.d);
         if (W.me.d >= DIST) {
@@ -564,7 +578,7 @@ const event_def_t ev_swim = {
     .key = "swim", .rules = 2,   /* 2: pool race with a dive start, rhythm strokes, energy and turns */
     .state = &W, .state_size = sizeof(W), .replay_secs = 6.0f,
     .name = "SWIM 200 M",
-    .how = {"PUSH OFF THE BLOCK ON THE BEEP", "TILT L/R IN RHYTHM TO SWIM", "DON'T EMPTY YOUR ENERGY", "PUSH AGAIN AT EACH WALL"},
+    .how = {"PUSH OFF THE BLOCK ON THE BEEP", "TILT L/R IN RHYTHM TO SWIM", "DON'T EMPTY YOUR ENERGY", "TAP AT EACH WALL TO TURN"},
     .lower_better = true,
     .unit = "S",
     .pts_zero = 90.0f,

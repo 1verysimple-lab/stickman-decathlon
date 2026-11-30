@@ -4,7 +4,7 @@ const EVENTS = [
   ["cycle", "CYCLING 750 M", "Tilt-pedal the straights, lean through the bends."],
   ["shot", "SHOT PUT", "Tilt to aim, then one hard push."],
   ["discus", "DISCUS", "Shake to spin up, punch on the buzz."],
-  ["swim", "SWIM 200 M", "Push off the block, tilt in rhythm, save energy, push at every wall."],
+  ["swim", "SWIM 200 M", "Push off the block, tilt in rhythm, save energy, tap at every wall."],
   ["dive", "HIGH DIVING", "Roll the ball into trick circles, rip the entry."],
   ["hammer", "HAMMER THROW", "Roll the ball round the ring, tap in the green."],
   ["javelin", "JAVELIN", "Rhythm run-up, aim, thrust before the line."],
@@ -72,7 +72,9 @@ function showDeca() {
 let athSort = "medals";
 function showAthletes() {
   const list = [...(data?.athletes || [])];
-  const cols = [["deca", "TOTAL"], ...EVENTS.map(([k, n]) => [k, n.replace(" THROW", "").replace("HIGH ", "")])];
+  const SHORT = { "100m": "100 M", cycle: "CYCLE", shot: "SHOT", discus: "DISCUS", swim: "SWIM", dive: "DIVE",
+    hammer: "HAMMER", javelin: "JAVELIN", archery: "ARCHERY", kayak: "KAYAK" };
+  const cols = [["deca", "TOTAL"], ...EVENTS.map(([k]) => [k, SHORT[k] || k])];
   const medals = (a) => cols.reduce((m, [k]) => { const p = worldPlace(k, a); return m + (p >= 0 && p < 3 ? 3 - p : 0); }, 0);
   const better = (k, x, y) => {   // sort: missing marks last
     const lower = data?.events?.[k]?.lower ?? false;

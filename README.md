@@ -16,7 +16,7 @@ Ten motion-controlled stickman events for the Espressif **ESP-Mosaico (ESP32-S31
 | 2 | Cycling 750 m | rhythm tilt on the straights, lean in the bends |
 | 3 | Shot put | tilt to aim, push |
 | 4 | Discus | shake to spin, punch on the buzz |
-| 5 | Swim 200 m | push off the block, rhythm tilt, mind your energy, push at the walls |
+| 5 | Swim 200 m | push off the block, rhythm tilt, mind your energy, tap at the walls |
 | 6 | High diving | roll the ball into trick circles (small = harder, chain across for bonuses) |
 | 7 | Hammer throw | roll the ball around the ring, tap in the green |
 | 8 | Javelin | rhythm run-up, aim, thrust |
