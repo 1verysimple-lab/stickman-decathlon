@@ -10,6 +10,7 @@
 #include "esp_log.h"
 #include "board.h"
 #include "gfx.h"
+#include "capture.h"
 
 #define STRIP_H 48
 
@@ -28,13 +29,20 @@ void gfx_init(void)
 
 void gfx_present(void (*render)(void))
 {
+    uint16_t *shot = capture_frame_begin();   /* the PC wants a screenshot of this frame */
     for (int y0 = 0; y0 < LCD_H; y0 += STRIP_H) {
         s_cur = s_buf[s_idx];
         s_y0 = y0;
         s_y1 = y0 + STRIP_H;
         render();
+        if (shot) {
+            memcpy(shot + y0 * LCD_W, s_cur, LCD_W * STRIP_H * 2);
+        }
         board_lcd_draw(s_y0, s_y1, s_cur);
         s_idx ^= 1;
+    }
+    if (shot) {
+        capture_frame_done();
     }
 }
 

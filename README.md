@@ -53,6 +53,18 @@ idf.py build
 python tools/release.py   # copy the build to docs/firmware for the web flasher
 ```
 
+## Screenshots
+
+Plug the board into the PC with the game running (firmware 1.13.0 or newer), then:
+
+```sh
+python tools/screenshot.py              # press Enter for each shot, q + Enter to quit
+python tools/screenshot.py --every 1    # a shot every second while you play (Ctrl+C stops)
+python tools/screenshot.py --scale 2    # 960 x 960 pictures
+```
+
+The pictures are saved as pixel-perfect PNGs in `screenshots/`. The board sends each frame over USB in about 0.3 s, and the game keeps running at full speed. The script needs `pyserial`.
+
 ## Layout
 
 - `main/`: the game. `app.c` holds the menus. There's one `ev_*.c` per event, plus the shared code: `arena.c`, `stickman.c`, `rewind.c` (replays), `countries.c` (flags and anthems), `online.c` (Wi-Fi sync).
