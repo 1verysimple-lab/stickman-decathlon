@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Stickman Decathlon</title>
   <meta name="description" content="Ten motion-controlled stickman events for the Espressif ESP-Mosaico (ESP32-S31). Flash it from your browser and race the world.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Stickman Decathlon">
+  <meta property="og:description" content="Ten motion-controlled events on the ESP-Mosaico. Shake, tilt and punch the board, pick your nation, race the world.">
+  <meta property="og:image" content="https://1verysimple-lab.github.io/stickman-decathlon/img/og.png">
+  <meta property="og:url" content="https://1verysimple-lab.github.io/stickman-decathlon/">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flag-icons@7.2.3/css/flag-icons.min.css">
@@ -16,7 +22,7 @@
 <header class="hero">
   <nav>
     <span class="logo">STICKMAN<b>DECATHLON</b></span>
-    <span class="links"><a href="#events">Events</a><a href="#board">Leaderboard</a><a href="#install">Install</a></span>
+    <span class="links"><a href="#events">Events</a><a href="#inside">Screens</a><a href="#board">Leaderboard</a><a href="#install">Install</a></span>
   </nav>
   <div class="hero-inner">
     <div>
@@ -25,19 +31,19 @@
       <p class="lead">Shake, tilt, punch and spin your Mosaico through a full decathlon: sprints, throws, a 50&nbsp;m dive, a velodrome and a kayak duel. Pick your nation, hear your anthem when you win, and sync your records with the world.</p>
       <p class="cta"><a class="btn" href="#install">Install in your browser</a><a class="btn ghost" href="#board">See the records</a></p>
     </div>
-    <svg class="runner" viewBox="0 0 200 220" aria-hidden="true">
-      <g stroke-linecap="round" fill="none">
-        <path class="ribbon" d="M86 38 C 66 34, 56 42, 38 36" stroke="#e53935" stroke-width="5"/>
-        <circle cx="96" cy="40" r="15" fill="#fff" stroke="none"/>
-        <path d="M86 34 L106 30" stroke="#e53935" stroke-width="6"/>
-        <path d="M96 58 L84 120" stroke="#ffd63c" stroke-width="13"/>
-        <path d="M94 66 L66 92 L84 110" stroke="#c9a52e" stroke-width="8"/>
-        <path d="M94 66 L124 82 L140 60" stroke="#ffd63c" stroke-width="8"/>
-        <path d="M84 120 L58 150 L36 140" stroke="#c9a52e" stroke-width="10"/>
-        <path d="M84 120 L118 150 L112 196" stroke="#ffd63c" stroke-width="10"/>
-      </g>
-      <path d="M20 205 H190" stroke="#ffffff22" stroke-width="3"/>
-    </svg>
+    <div class="device" aria-label="Screenshots from the game">
+      <div class="screen" id="hero-screen">
+        <img src="img/menu.png" alt="Main menu" class="on">
+        <img src="img/dash.png" alt="100 m dash" loading="lazy">
+        <img src="img/hammer.png" alt="Hammer throw" loading="lazy">
+        <img src="img/swim.png" alt="Swim 200 m" loading="lazy">
+        <img src="img/dive.png" alt="High diving" loading="lazy">
+        <img src="img/cycle.png" alt="Track cycling" loading="lazy">
+        <img src="img/javelin.png" alt="Javelin in the rain" loading="lazy">
+        <img src="img/shot.png" alt="Shot put" loading="lazy">
+      </div>
+      <p class="device-cap">Real screenshots, straight off the board</p>
+    </div>
   </div>
 </header>
 
@@ -45,6 +51,17 @@
 <section id="events">
   <h2>The ten events</h2>
   <div class="grid" id="event-grid"></div>
+</section>
+
+<section id="inside">
+  <h2>Inside the game</h2>
+  <p class="sub">Up to eight athletes per board, 31 nations with their flags and anthems, a trophy room and records for everything.</p>
+  <div class="gallery">
+    <figure><img src="img/menu-vlad.png" alt="Main menu with athlete VLAD of Ukraine" loading="lazy"><figcaption>Swap athletes with the arrows: every player keeps their own PBs, gear and trophies.</figcaption></figure>
+    <figure><img src="img/nation.png" alt="Nation picker with the Danish flag" loading="lazy"><figcaption>Pick your nation. The flag waves and your anthem plays when you win.</figcaption></figure>
+    <figure><img src="img/records.png" alt="Records screen" loading="lazy"><figcaption>Board records for all ten events plus the decathlon total.</figcaption></figure>
+    <figure><img src="img/trophies.png" alt="Trophy room" loading="lazy"><figcaption>25 trophies to unlock. Some come with gear: shades, a cape, a crown…</figcaption></figure>
+  </div>
 </section>
 
 <section id="board">
@@ -141,6 +158,10 @@
 
 <section id="online">
   <h2>Going online</h2>
+  <div class="qr-row">
+    <img src="img/qr.png" alt="The leaderboard QR code on the board" loading="lazy">
+    <p>Sync from <i>Settings → Online</i>, then scan the QR code on the board to open this leaderboard on your phone.</p>
+  </div>
   <div class="cols">
     <div><h3>Offline first</h3><p>Wi-Fi is off while you play. In <i>Settings → Online</i> pick your network, type the password on the touch keyboard and tap <b>SYNC NOW</b>. The board connects, swaps records, and switches the radio off again.</p></div>
     <div><h3>Race the records</h3><p>Before each event choose <b>MY PB</b>, <b>NATION</b>, <b>REGION</b> or <b>WORLD</b>. Rivals pace themselves on that record, throws show a gold record line, and the kayak picks the matching rival level.</p></div>
@@ -154,6 +175,7 @@
   Flashing by <a href="https://github.com/esphome/esp-web-tools">ESP Web Tools</a>. Flags by <a href="https://github.com/lipis/flag-icons">flag-icons</a>.</p>
   <p class="muted">Stickman Decathlon is an original fan-made game for the ESP-Mosaico. Not affiliated with Espressif.</p>
 </footer>
+<dialog id="shot-dlg" class="shot-dlg"><img id="shot-img" alt=""><p id="shot-cap" class="small"></p></dialog>
 <dialog id="card-dlg" class="card-dlg">
   <p class="muted small" id="card-msg">Making the picture…</p>
   <img id="card-img" alt="Athlete card">

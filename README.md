@@ -2,6 +2,17 @@
 
 Ten motion-controlled stickman events for the Espressif **ESP-Mosaico (ESP32-S31)**: shake, tilt, punch and spin the board through sprints, throws, a 50 m dive, a velodrome and a kayak duel. You pick your nation, your anthem plays when you win, every event has replays, and there's an optional online leaderboard.
 
+<p>
+  <img src="docs/img/menu.png" width="24%" alt="Main menu">
+  <img src="docs/img/hammer.png" width="24%" alt="Hammer throw">
+  <img src="docs/img/swim.png" width="24%" alt="Swim 200 m">
+  <img src="docs/img/dive.png" width="24%" alt="High diving">
+  <img src="docs/img/cycle.png" width="24%" alt="Track cycling">
+  <img src="docs/img/dash.png" width="24%" alt="100 m dash">
+  <img src="docs/img/javelin.png" width="24%" alt="Javelin in the rain">
+  <img src="docs/img/trophies.png" width="24%" alt="Trophy room">
+</p>
+
 **Local multiplayer:** sign up to 8 athletes, then pick up to 4 for a session. You pass the board around, and each event ends with standings and the winner's anthem. A full decathlon ends on a podium.
 
 **Play it:** https://1verysimple-lab.github.io/stickman-decathlon/ (flash it from Chrome or Edge).

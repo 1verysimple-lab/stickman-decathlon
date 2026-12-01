@@ -21,8 +21,33 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const flag = (cc) => (NATIONS[cc] ? `<span class="fi fi-${cc}"></span>` : "");
 
-$("event-grid").innerHTML = EVENTS.map(([, name, how], i) =>
-  `<div class="card"><span class="n">EVENT ${i + 1}</span><h3>${name}</h3><p>${how}</p></div>`).join("");
+const ICONS = { discus: "🥏", archery: "🎯", kayak: "🛶" };
+const SHOTS = { "100m": "dash", cycle: "cycle", shot: "shot", swim: "swim", dive: "dive", hammer: "hammer", javelin: "javelin" };
+$("event-grid").innerHTML = EVENTS.map(([k, name, how], i) =>
+  `<div class="card">${SHOTS[k] ? `<img class="shot" src="img/${SHOTS[k]}.png" alt="${name} screenshot" loading="lazy">` : `<div class="ph" aria-hidden="true">${ICONS[k] || "🏅"}</div>`}<span class="n">EVENT ${i + 1}</span><h3>${name}</h3><p>${how}</p></div>`).join("");
+
+// hero: cycle through the screenshots
+{
+  const imgs = [...document.querySelectorAll("#hero-screen img")];
+  let i = 0;
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    setInterval(() => { imgs[i].classList.remove("on"); i = (i + 1) % imgs.length; imgs[i].classList.add("on"); }, 2600);
+  }
+}
+
+// click any screenshot to see it big
+document.addEventListener("click", (e) => {
+  const im = e.target.closest(".card img.shot, .gallery img, .qr-row img, #hero-screen img");
+  const dlg = $("shot-dlg");
+  if (im) {
+    $("shot-img").src = im.src;
+    $("shot-img").alt = im.alt;
+    $("shot-cap").textContent = im.closest("figure")?.querySelector("figcaption")?.textContent || im.alt;
+    dlg.showModal();
+  } else if (e.target === dlg || e.target.closest("#shot-dlg")) {
+    dlg.close();
+  }
+});
 
 fetch("firmware/version.json").then((r) => r.json())
   .then((v) => { $("fw-version").textContent = `Firmware ${v.version} · ${(v.app_bytes / 1048576).toFixed(1)} MB`; })
