@@ -11,6 +11,10 @@ Ten motion-controlled stickman events for the Espressif **ESP-Mosaico (ESP32-S31
   <img src="docs/img/dash.png" width="24%" alt="100 m dash">
   <img src="docs/img/javelin.png" width="24%" alt="Javelin in the rain">
   <img src="docs/img/trophies.png" width="24%" alt="Trophy room">
+  <img src="docs/img/kayak.png" width="24%" alt="Kayak 200 m">
+  <img src="docs/img/discus.png" width="24%" alt="Discus">
+  <img src="docs/img/archery.png" width="24%" alt="Archery">
+  <img src="docs/img/shot.png" width="24%" alt="Shot put">
 </p>
 
 **Local multiplayer:** sign up to 8 athletes, then pick up to 4 for a session. You pass the board around, and each event ends with standings and the winner's anthem. A full decathlon ends on a podium.

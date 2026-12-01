@@ -22,7 +22,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const flag = (cc) => (NATIONS[cc] ? `<span class="fi fi-${cc}"></span>` : "");
 
 const ICONS = { discus: "🥏", archery: "🎯", kayak: "🛶" };
-const SHOTS = { "100m": "dash", cycle: "cycle", shot: "shot", swim: "swim", dive: "dive", hammer: "hammer", javelin: "javelin" };
+const SHOTS = { "100m": "dash", cycle: "cycle", shot: "shot", discus: "discus", swim: "swim", dive: "dive", hammer: "hammer", javelin: "javelin", archery: "archery", kayak: "kayak" };
 $("event-grid").innerHTML = EVENTS.map(([k, name, how], i) =>
   `<div class="card">${SHOTS[k] ? `<img class="shot" src="img/${SHOTS[k]}.png" alt="${name} screenshot" loading="lazy">` : `<div class="ph" aria-hidden="true">${ICONS[k] || "🏅"}</div>`}<span class="n">EVENT ${i + 1}</span><h3>${name}</h3><p>${how}</p></div>`).join("");
 
