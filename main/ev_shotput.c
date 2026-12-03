@@ -4,6 +4,10 @@
  * Release speed comes only from the push (peak dynamic g), angle from the
  * board's tilt relative to the "ready" hold (sweet spot ~40 deg). Ten seconds
  * per attempt, three attempts, best counts.
+ *
+ * Rules 2: the push keeps paying up to ~7.5 g (rules 1 maxed out at 6 g, so every
+ * good put landed on ~22 m), the angle counts for more, and so does holding the
+ * board steady while you aim. The landing shows POWER / ANGLE / STEADY.
  */
 
 #include <math.h>
@@ -41,6 +45,8 @@ static struct {
     bool foul;
     bool aim_in, push_cued;
     float in_zone_t;
+    float wobble;           /* how much the board shook while aiming (g, smoothed) */
+    float pw, steady;       /* the put's breakdown, shown on landing */
     const char *msg;
     uint16_t msg_col;
 } S;
@@ -67,6 +73,8 @@ static void new_attempt(void)
     S.aim_in = false;
     S.push_cued = false;
     S.in_zone_t = 0.0f;
+    S.wobble = 0.0f;
+    S.pw = -1.0f;
     S.msg = "HOLD STILL";
     S.msg_col = C_WHITE;
 }
@@ -79,11 +87,18 @@ static void start(void)
 
 static void release(void)
 {
-    float pw = arena_clampf((S.rel_peak - 1.7f) / 4.3f, 0.0f, 1.0f);
+    float pw = arena_clampf((S.rel_peak - 1.7f) / 5.8f, 0.0f, 1.0f);
     pw = powf(pw, 0.8f);
-    const float v = 6.0f + 8.5f * pw;
+    const float v = 6.0f + 9.0f * pw;
     const float th = arena_clampf(S.rel_deg * 45.0f / OPT_DEG, 0.0f, 89.0f) * 0.0174533f;
     S.range = v * v / 9.81f * sinf(2.0f * th) + 1.0f;   /* + release height */
+    /* technique: off the 40 deg sweet spot costs more than the bare physics would,
+     * and a shaky hold before the push costs up to 6 % */
+    const float dev = fabsf(S.rel_deg - OPT_DEG) / 15.0f;
+    S.range *= fmaxf(0.6f, 1.0f - 0.35f * dev * dev);
+    S.steady = arena_clampf(1.0f - (S.wobble - 0.08f) / 0.5f, 0.0f, 1.0f);
+    S.range *= 0.94f + 0.06f * S.steady;
+    S.pw = pw;
     S.range *= 1.0f + 0.004f * arena_wind();             /* a heavy ball: wind barely matters */
     S.mark = fmaxf(0.3f, S.range);
     S.apex = fmaxf(2.2f, 2.0f + S.range * tanf(th) * 0.25f);
@@ -92,7 +107,8 @@ static void release(void)
     S.t = 0.0f;
     audio_play_pitch(SND_WHOOSH, 0.7f, 0.7f);
     board_haptic_rumble(160, 0.8f);
-    ESP_LOGI(TAG, "push: peak %.2fg pw %.2f -> v %.1f, %.0f deg, %.2f m", S.rel_peak, pw, v, S.rel_deg, S.mark);
+    ESP_LOGI(TAG, "push: peak %.2fg pw %.2f -> v %.1f, %.0f deg, steady %.2f, %.2f m", S.rel_peak, pw, v, S.rel_deg,
+             S.steady, S.mark);
 }
 
 static bool update(float dt, const ev_input_t *in)
@@ -135,6 +151,7 @@ static bool update(float dt, const ev_input_t *in)
         } else if (out) {
             S.aim_in = false;
         }
+        S.wobble += (dyn - S.wobble) * fminf(1.0f, dt * 4.0f);   /* the last ~quarter second */
         if (S.t > 0.3f && dyn > PUSH_G) {
             S.ph = PH_PUSH;
             S.t = 0.0f;
@@ -215,7 +232,7 @@ static bool update(float dt, const ev_input_t *in)
 
 static void render(void)
 {
-    char buf[24];
+    char buf[40];
     arena_stadium(S.cam * PPM, S.ph == PH_FLIGHT || S.ph == PH_LAND, S.t);
     gfx_fill_rect(0, ARENA_GROUND_TOP, LCD_W, LCD_H - ARENA_GROUND_TOP, C_GRASS);
 
@@ -306,6 +323,12 @@ static void render(void)
     if (S.msg) {
         gfx_text_c(240, 150, S.msg, S.ph == PH_AIM ? 2 : 4, S.msg_col);
     }
+    /* why it went that far: the put's breakdown */
+    if (S.ph == PH_LAND && !S.foul && S.pw >= 0.0f) {
+        snprintf(buf, sizeof(buf), "POWER %d%%  ANGLE %.0f  STEADY %d%%", (int)lroundf(S.pw * 100.0f), S.rel_deg,
+                 (int)lroundf(S.steady * 100.0f));
+        gfx_text_c(240, 196, buf, 2, C_WHITE);
+    }
 }
 
 static float result(void)
@@ -314,14 +337,14 @@ static float result(void)
 }
 
 const event_def_t ev_shotput = {
-    .key = "shot", .rules = 1,
+    .key = "shot", .rules = 2,
     .state = &S, .state_size = sizeof(S),
     .name = "SHOT PUT",
     .how = {"TILT TO AIM ~40 DEG", "THEN ONE HARD PUSH", "FORWARD WITH THE BOARD", NULL},
     .lower_better = false,
     .unit = "M",
     .pts_zero = 3.0f,
-    .pts_ref = 17.0f,
+    .pts_ref = 21.0f,
     .start = start,
     .update = update,
     .render = render,

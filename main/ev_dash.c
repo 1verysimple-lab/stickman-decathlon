@@ -709,6 +709,6 @@ const event_def_t ev_dash100 = {
     .state = &D, .state_size = sizeof(D), .replay_secs = 4.0f,
     .name = "100 M DASH",
     .how = {"SHAKE THE BOARD", "AS FAST AS YOU CAN", "STAY STILL ON SET", NULL},
-    .lower_better = true, .unit = "S", .pts_zero = 22.0f, .pts_ref = 10.6f,
+    .lower_better = true, .unit = "S", .pts_zero = 22.0f, .pts_ref = 10.3f,
     .start = start_100, .update = update, .render = render, .result = result, .place = place, .gap = gap,
 };

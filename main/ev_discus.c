@@ -406,6 +406,6 @@ const event_def_t ev_discus = {
     .state = &Q, .state_size = sizeof(Q),
     .name = "DISCUS",
     .how = {"SHAKE AS FAST AS YOU CAN", "TO SPIN UP - ON THE BUZZ", "GIVE IT ONE HARD PUNCH!", "SPIN + PUNCH = DISTANCE"},
-    .lower_better = false, .unit = "M", .pts_zero = 8.0f, .pts_ref = 60.0f,
+    .lower_better = false, .unit = "M", .pts_zero = 8.0f, .pts_ref = 72.0f,
     .start = start, .update = update, .render = render, .result = result,
 };

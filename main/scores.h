@@ -23,6 +23,10 @@ typedef struct {
 
 void scores_init(void);
 
+/* decathlon totals ("deca"): bump when the points tables change. Old local totals
+ * are cleared then, and the website starts a fresh decathlon board. */
+#define DECA_RULES 2
+
 /** Table for an event (EV_COUNT = decathlon totals). */
 const score_table_t *scores_get(int ev);
 

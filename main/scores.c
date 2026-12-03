@@ -34,18 +34,19 @@ static void check_rules(bool fresh)
         return;
     }
     bool dirty = false;
-    for (int ev = 0; ev < EV_COUNT; ev++) {
-        if (!g_events[ev]) {
+    for (int ev = 0; ev <= EV_COUNT; ev++) {   /* EV_COUNT: the decathlon totals */
+        if (ev < EV_COUNT && !g_events[ev]) {
             continue;
         }
+        const int rules = ev < EV_COUNT ? g_events[ev]->rules : DECA_RULES;
         char k[8];
         snprintf(k, sizeof(k), "rl%d", ev);
         uint8_t was = 0;
         const bool known = nvs_get_u8(h, k, &was) == ESP_OK;
         if (!known) {
-            was = fresh ? (uint8_t)g_events[ev]->rules : 1;   /* new board: current; older tables: rules 1 */
+            was = fresh ? (uint8_t)rules : 1;   /* new board: current; older tables: rules 1 */
         }
-        if (was == g_events[ev]->rules) {
+        if (was == rules) {
             if (!known) {
                 nvs_set_u8(h, k, was);
                 dirty = true;
@@ -55,15 +56,15 @@ static void check_rules(bool fresh)
         score_table_t *t = &s_tab[ev];
         int n = 0;
         for (int i = 0; i < t->n; i++) {
-            if (!known && fits_new_rules(ev, &t->e[i])) {
+            if (!known && ev < EV_COUNT && fits_new_rules(ev, &t->e[i])) {
                 t->e[n++] = t->e[i];   /* already set under the new rules: keep */
             }
         }
-        ESP_LOGW(TAG, "%s: rules %u -> %d, kept %d of %d local records", g_events[ev]->key, was,
-                 g_events[ev]->rules, n, t->n);
+        ESP_LOGW(TAG, "%s: rules %u -> %d, kept %d of %d local records", ev < EV_COUNT ? g_events[ev]->key : "deca", was,
+                 rules, n, t->n);
         memset(&t->e[n], 0, sizeof(score_entry_t) * (SCORES_TOP - n));
         t->n = (uint8_t)n;
-        nvs_set_u8(h, k, (uint8_t)g_events[ev]->rules);
+        nvs_set_u8(h, k, (uint8_t)rules);
         dirty = true;
         nvs_close(h);
         save(ev);

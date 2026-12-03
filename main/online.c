@@ -42,7 +42,6 @@ static const char *TAG = "online";
 #define RESP_MAX           32768   /* the reply carries record ghosts too */
 #define POW_BITS           18
 #define BODY_MAX           20480   /* sync upload: records + PB ghosts */
-#define DECA_RULES         1       /* decathlon totals ("deca"): bump if the points tables change */
 /* firmware updates come from the website (GitHub Pages): version.json + the app image */
 #define UPDATE_BASE "https://1verysimple-lab.github.io/stickman-decathlon/firmware/"
 #define TASK_STACK         16384   /* internal RAM: the task writes NVS; TLS handshake + PSA need room */

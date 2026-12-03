@@ -694,7 +694,7 @@ static void deca_finish(void)
 static void trophies_from_records(void)
 {
     static const struct { int ev; float v; trophy_id_t t; } ms[] = {
-        {EV_100M, 11.0f, TR_100M}, {EV_CYCLE, 66.0f, TR_CYCLE}, {EV_SHOTPUT, 22.5f, TR_SHOT},
+        {EV_100M, 11.0f, TR_100M}, {EV_CYCLE, 66.0f, TR_CYCLE}, {EV_SHOTPUT, 21.0f, TR_SHOT},
         {EV_DISCUS, 68.0f, TR_DISCUS}, {EV_SWIM, 48.0f, TR_SWIM}, {EV_DIVING, 25.0f, TR_DIVE},
         {EV_HAMMER, 50.0f, TR_HAMMER}, {EV_JAVELIN, 55.0f, TR_JAVELIN}, {EV_ARCHERY, 56.0f, TR_ARCHERY},
         {EV_KAYAK, 36.0f, TR_KAYAK},
@@ -756,7 +756,7 @@ static void check_trophies(void)
     }
     const bool counts = !(A.daily && A.twist != TWIST_NONE);
     static const struct { int ev; float v; trophy_id_t t; } ms[] = {
-        {EV_100M, 11.0f, TR_100M}, {EV_CYCLE, 66.0f, TR_CYCLE}, {EV_SHOTPUT, 22.5f, TR_SHOT},
+        {EV_100M, 11.0f, TR_100M}, {EV_CYCLE, 66.0f, TR_CYCLE}, {EV_SHOTPUT, 21.0f, TR_SHOT},
         {EV_DISCUS, 68.0f, TR_DISCUS}, {EV_SWIM, 48.0f, TR_SWIM}, {EV_DIVING, 25.0f, TR_DIVE},
         {EV_HAMMER, 50.0f, TR_HAMMER}, {EV_JAVELIN, 55.0f, TR_JAVELIN}, {EV_ARCHERY, 56.0f, TR_ARCHERY},
         {EV_KAYAK, 36.0f, TR_KAYAK},

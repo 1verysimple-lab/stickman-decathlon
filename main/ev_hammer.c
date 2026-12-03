@@ -332,6 +332,6 @@ const event_def_t ev_hammer = {
     .state = &Q, .state_size = sizeof(Q),
     .name = "HAMMER THROW",
     .how = {"TILT TO ROLL THE BALL", "AROUND THE RING FAST", "TAP TO THROW WHEN IT", "PASSES THE GREEN ZONE"},
-    .lower_better = false, .unit = "M", .pts_zero = 6.0f, .pts_ref = 52.0f,
+    .lower_better = false, .unit = "M", .pts_zero = 6.0f, .pts_ref = 58.0f,
     .start = start, .update = update, .render = render, .result = result,
 };
