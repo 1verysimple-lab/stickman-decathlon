@@ -46,7 +46,7 @@ The world records are wide open right now. Happy to answer questions about the m
 
 ---
 
-## Reddit: r/WebGames / r/IndieGaming (short)
+## Reddit: r/IndieGaming (short)
 
 **Title:** Stickman Decathlon: a 10-event sports game you play by shaking and tilting a little ESP32 board
 

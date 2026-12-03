@@ -698,7 +698,13 @@ static int place(void)
     return p;
 }
 
+static void recal(void)
+{
+    D.tr.center = motion_roll();
+}
+
 const event_def_t ev_dash100 = {
+    .recal = recal,
     .key = "100m", .rules = 1,
     .state = &D, .state_size = sizeof(D), .replay_secs = 4.0f,
     .name = "100 M DASH",

@@ -42,6 +42,8 @@ typedef struct {
     float replay_secs;                                /* races: replay this many final seconds */
     void (*snapshot)(void *dst);                      /* optional, instead of copying `state` */
     void (*restore)(const void *src);
+    /* optional: take the board's current hold as the new "level" (pause menu > RECALIBRATE) */
+    void (*recal)(void);
 } event_def_t;
 
 /** Registry: NULL entries are events not built yet. */

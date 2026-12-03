@@ -716,7 +716,13 @@ static int place(void)
     return p;
 }
 
+static void recal(void)
+{
+    C.center = motion_roll();
+}
+
 const event_def_t ev_cycle = {
+    .recal = recal,
     .key = "cycle", .rules = 1,
     .state = &C, .state_size = sizeof(C), .replay_secs = 6.0f,
     .name = "CYCLING 750 M",

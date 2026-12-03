@@ -130,6 +130,13 @@ static void release(void)
              J.rel_peak, pw, J.v, J.rel_v, J.rel_deg, J.range, J.mark);
 }
 
+static void recal(void)
+{
+    J.pitch_ref = asinf(arena_clampf(motion_pitch(), -1.0f, 1.0f));
+    J.tr.center = motion_roll();
+    J.aim_in = false;
+}
+
 static bool update(float dt, const ev_input_t *in)
 {
     J.t += dt;
@@ -183,12 +190,13 @@ static bool update(float dt, const ev_input_t *in)
         } else {
             J.peak_ema += (dyn - J.peak_ema) * 0.12f;
         }
-        if (J.d >= LINE_D) {
+        /* like the real thing there's a clock: no throw in 30 s is a foul (and never stuck) */
+        if (J.d >= LINE_D || J.t > 30.0f) {
             J.foul = true;
             J.mark = -1.0f;
             J.ph = PH_LAND;
             J.t = 0.0f;
-            J.msg = "FOUL!";
+            J.msg = J.d >= LINE_D ? "FOUL!" : "TIME! NO THROW";
             J.msg_col = C_RED;
             audio_play(SND_WHISTLE, 0.7f);
             board_vibrate(250);
@@ -396,6 +404,7 @@ static float result(void)
 }
 
 const event_def_t ev_javelin = {
+    .recal = recal,
     .key = "javelin", .rules = 1,
     .state = &J, .state_size = sizeof(J),
     .name = "JAVELIN",

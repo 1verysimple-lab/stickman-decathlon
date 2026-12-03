@@ -57,10 +57,10 @@ let data = null, view = "overview", current = "100m", athId = "";
 
 // the board's trophy room, same order as trophies.h (bits in the sync)
 const TROPHIES = [
-  ["SPEEDSTER", "100 m under 12.00 s", 0], ["TRACK STAR", "Cycling under 80 s", 0], ["IRON ARM", "Shot put over 20 m", 0],
-  ["FRISBEE PRO", "Discus over 60 m", 0], ["TORPEDO", "Swim under 50 s", 0], ["HIGH FLYER", "A 25-point dive", 0],
-  ["THOR", "Hammer over 50 m", 0], ["SPEAR MASTER", "Javelin over 55 m", 0], ["ROBIN HOOD", "50 points in archery", 0],
-  ["RIVER RAPID", "Kayak under 40 s", 0], ["FIRST GOLD", "Win a race", 1], ["GHOST BUSTER", "Beat a ghost", 1],
+  ["SPEEDSTER", "100 m under 11.00 s", 0], ["TRACK STAR", "Cycling under 66 s", 0], ["IRON ARM", "Shot put over 22.5 m", 0],
+  ["FRISBEE PRO", "Discus over 68 m", 0], ["TORPEDO", "Swim under 48 s", 0], ["HIGH FLYER", "A 25-point dive", 0],
+  ["THOR", "Hammer over 50 m", 0], ["SPEAR MASTER", "Javelin over 55 m", 0], ["ROBIN HOOD", "56 points in archery", 0],
+  ["RIVER RAPID", "Kayak under 36 s", 0], ["FIRST GOLD", "Win a race", 1], ["GHOST BUSTER", "Beat a ghost", 1],
   ["NATIONAL HERO", "Beat your nation record", 1], ["TOP OF THE WORLD", "Beat the world record", 2],
   ["FLIP TURNER", "3 perfect turns in a swim", 1], ["COMBO KING", "A 3-trick dive combo", 1],
   ["DECATHLETE", "Finish a decathlon", 0], ["8000 CLUB", "8000 decathlon points", 1], ["9000 CLUB", "9000 decathlon points", 2],

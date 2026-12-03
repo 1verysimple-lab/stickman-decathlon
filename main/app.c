@@ -125,6 +125,7 @@ static struct {
     bool wind_assisted;      /* 100 m with a tailwind over +2.0: no record */
     bool photo_won;
     float boot_hold;         /* how long the AI button has been held */
+    bool forfeit;            /* pause menu > SKIP EVENT / GIVE UP */
     int twist;               /* its twist (twist_t) */
     int chip_dir;            /* which arrow was tapped: -1 / +1 */
     opp_mode_t opp;          /* who to race: my PB / nation / region / world record */
@@ -442,7 +443,28 @@ static void format_best(int ev, char *buf, int len)
 
 static const rect_t R_DECA = {40, 176, 126, 52}, R_EVENTS = {177, 176, 126, 52}, R_KO = {314, 176, 126, 52};
 static const rect_t R_DAILY = {40, 296, 400, 46};
-static const rect_t R_PAUSE_GO = {90, 170, 300, 56}, R_PAUSE_AGAIN = {90, 240, 300, 56}, R_PAUSE_QUIT = {90, 310, 300, 56};
+/* pause menu: RESUME, RECALIBRATE (events that zero the tilt), then RESTART + QUIT, or in a
+ * decathlon / the daily (no do-overs there) SKIP EVENT / GIVE UP, which scores a no-mark */
+enum { PI_GO, PI_RECAL, PI_AGAIN, PI_QUIT, PI_SKIP };
+static int pause_items(int *it)
+{
+    int n = 0;
+    it[n++] = PI_GO;
+    if (g_events[A.ev]->recal) {
+        it[n++] = PI_RECAL;
+    }
+    if (A.daily || A.deca) {
+        it[n++] = PI_SKIP;
+    } else {
+        it[n++] = PI_AGAIN;
+        it[n++] = PI_QUIT;
+    }
+    return n;
+}
+static rect_t pause_rect(int i)
+{
+    return (rect_t){90, 150 + i * 66, 300, 54};
+}
 static const char *const s_twist_short[3] = {"", "TURBO", "MIRROR"};
 static const rect_t R_RECORDS = {40, 236, 126, 52}, R_TROPHY = {177, 236, 126, 52}, R_SETTINGS = {314, 236, 126, 52};
 static const rect_t R_LEFT = {40, 316, 190, 52}, R_RIGHT = {250, 316, 190, 52};
@@ -672,10 +694,10 @@ static void deca_finish(void)
 static void trophies_from_records(void)
 {
     static const struct { int ev; float v; trophy_id_t t; } ms[] = {
-        {EV_100M, 12.0f, TR_100M}, {EV_CYCLE, 80.0f, TR_CYCLE}, {EV_SHOTPUT, 20.0f, TR_SHOT},
-        {EV_DISCUS, 60.0f, TR_DISCUS}, {EV_SWIM, 50.0f, TR_SWIM}, {EV_DIVING, 25.0f, TR_DIVE},
-        {EV_HAMMER, 50.0f, TR_HAMMER}, {EV_JAVELIN, 55.0f, TR_JAVELIN}, {EV_ARCHERY, 50.0f, TR_ARCHERY},
-        {EV_KAYAK, 40.0f, TR_KAYAK},
+        {EV_100M, 11.0f, TR_100M}, {EV_CYCLE, 66.0f, TR_CYCLE}, {EV_SHOTPUT, 22.5f, TR_SHOT},
+        {EV_DISCUS, 68.0f, TR_DISCUS}, {EV_SWIM, 48.0f, TR_SWIM}, {EV_DIVING, 25.0f, TR_DIVE},
+        {EV_HAMMER, 50.0f, TR_HAMMER}, {EV_JAVELIN, 55.0f, TR_JAVELIN}, {EV_ARCHERY, 56.0f, TR_ARCHERY},
+        {EV_KAYAK, 36.0f, TR_KAYAK},
     };
     for (int slot = 0; slot < PLAYER_MAX; slot++) {
         const player_t *pl = player_get(slot);
@@ -734,10 +756,10 @@ static void check_trophies(void)
     }
     const bool counts = !(A.daily && A.twist != TWIST_NONE);
     static const struct { int ev; float v; trophy_id_t t; } ms[] = {
-        {EV_100M, 12.0f, TR_100M}, {EV_CYCLE, 80.0f, TR_CYCLE}, {EV_SHOTPUT, 20.0f, TR_SHOT},
-        {EV_DISCUS, 60.0f, TR_DISCUS}, {EV_SWIM, 50.0f, TR_SWIM}, {EV_DIVING, 25.0f, TR_DIVE},
-        {EV_HAMMER, 50.0f, TR_HAMMER}, {EV_JAVELIN, 55.0f, TR_JAVELIN}, {EV_ARCHERY, 50.0f, TR_ARCHERY},
-        {EV_KAYAK, 40.0f, TR_KAYAK},
+        {EV_100M, 11.0f, TR_100M}, {EV_CYCLE, 66.0f, TR_CYCLE}, {EV_SHOTPUT, 22.5f, TR_SHOT},
+        {EV_DISCUS, 68.0f, TR_DISCUS}, {EV_SWIM, 48.0f, TR_SWIM}, {EV_DIVING, 25.0f, TR_DIVE},
+        {EV_HAMMER, 50.0f, TR_HAMMER}, {EV_JAVELIN, 55.0f, TR_JAVELIN}, {EV_ARCHERY, 56.0f, TR_ARCHERY},
+        {EV_KAYAK, 36.0f, TR_KAYAK},
     };
     if (p >= 0.0f && counts) {
         for (size_t i = 0; i < sizeof(ms) / sizeof(ms[0]); i++) {
@@ -797,7 +819,8 @@ static void check_trophies(void)
 static void finish_event(void)
 {
     const event_def_t *ev = g_events[A.ev];
-    A.perf = ev->result();
+    A.perf = A.forfeit ? -1.0f : ev->result();
+    A.forfeit = false;
     /* a twisted daily is a different game: it doesn't touch your records or ghosts */
     /* like real athletics: a 100 m with a tailwind over +2.0 m/s is wind assisted */
     A.wind_assisted = A.ev == EV_100M && arena_wind() > 2.0f;
@@ -1190,31 +1213,49 @@ static void update(float dt)
         break;
 
     case SC_PLAY: {
-        /* single events (not the daily, not a decathlon): hold the AI button (on top) for a
-         * pause menu. There it's only the pause button: the events' "tap" is the screen. */
-        const bool can_pause = !A.daily && !A.deca;
-        if (can_pause) {
+        /* hold the AI button (on top) for the pause menu. In single events it's only the pause
+         * button (the events' "tap" is the screen); in the daily / a decathlon the kayak paddles
+         * with it, so there it takes a longer hold. */
+        const bool ai_free = !A.daily && !A.deca;
+        if (ai_free) {
             A.in.btn_ai = false;
         }
         A.boot_hold = board_btn_ai_down() ? A.boot_hold + dt : 0.0f;
-        if (can_pause && !A.paused && A.boot_hold >= 0.5f) {
+        if (!A.paused && A.boot_hold >= (ai_free || A.ev != EV_KAYAK ? 0.5f : 1.5f)) {
             A.paused = true;
             click();
             audio_set_water_level(0.0f);
         }
         if (A.paused) {
-            if (hit(R_PAUSE_GO)) {
+            int it[5];
+            const int n = pause_items(it);
+            for (int i = 0; i < n; i++) {
+                if (!hit(pause_rect(i))) {
+                    continue;
+                }
                 click();
                 A.paused = false;
                 A.boot_hold = -1.0f;   /* don't re-pause on the same hold */
-            } else if (hit(R_PAUSE_AGAIN)) {
-                click();
-                A.paused = false;
-                begin_play();          /* straight back to the start line */
-            } else if (hit(R_PAUSE_QUIT)) {
-                click();
-                A.paused = false;
-                go(T.on ? SC_BRACKET : A.nlu > 1 ? SC_MENU : SC_EVENTS);
+                switch (it[i]) {
+                case PI_RECAL:
+                    g_events[A.ev]->recal();
+                    audio_tone(660.0f, 990.0f, 120, 0.4f);
+                    break;
+                case PI_AGAIN:
+                    begin_play();          /* straight back to the start line */
+                    break;
+                case PI_QUIT:
+                    go(T.on ? SC_BRACKET : A.nlu > 1 ? SC_MENU : SC_EVENTS);
+                    break;
+                case PI_SKIP:
+                    A.forfeit = true;      /* scores a no-mark: 0 points / a used try */
+                    audio_set_water_level(0.0f);
+                    finish_event();
+                    break;
+                default:
+                    break;
+                }
+                break;
             }
             break;
         }
@@ -1927,9 +1968,8 @@ static void render_intro(void)
         gfx_text_c(240, 42, buf, 2, C_CYAN);
     }
     gfx_text_c(240, 72, ev->name, 4, C_WHITE);
-    if (!A.daily && !A.deca) {
-        gfx_text_c(240, 106, "HOLD AI BUTTON = PAUSE", 2, C_GREY);
-    }
+    gfx_text_c(240, 106, A.ev == EV_KAYAK && (A.daily || A.deca) ? "HOLD AI BUTTON LONG = PAUSE" : "HOLD AI BUTTON = PAUSE",
+               2, C_GREY);
     if (outdoor(A.ev) && !A.daily) {
         char wx[40];
         if (A.rain) {
@@ -2983,10 +3023,23 @@ static void render(void)
         g_events[A.ev]->render();
         if (A.paused) {
             gfx_fill_rect_alpha(0, 0, LCD_W, LCD_H, C_BLACK, 170);
-            gfx_text_c(240, 104, "PAUSED", 5, C_WHITE);
-            button(R_PAUSE_GO, "RESUME", true, C_GREEN);
-            button(R_PAUSE_AGAIN, "RESTART", false, C_YELLOW);
-            button(R_PAUSE_QUIT, "QUIT", false, C_GREY);
+            gfx_text_c(240, 84, "PAUSED", 5, C_WHITE);
+            int it[5];
+            const int n = pause_items(it);
+            for (int i = 0; i < n; i++) {
+                switch (it[i]) {
+                case PI_GO:    button(pause_rect(i), "RESUME", true, C_GREEN); break;
+                case PI_RECAL: button(pause_rect(i), "RECALIBRATE", false, C_WHITE); break;
+                case PI_AGAIN: button(pause_rect(i), "RESTART", false, C_YELLOW); break;
+                case PI_QUIT:  button(pause_rect(i), "QUIT", false, C_GREY); break;
+                default:
+                    button(pause_rect(i), A.daily ? "GIVE UP (USES A TRY)" : "SKIP EVENT (0 PTS)", false, C_RED);
+                    break;
+                }
+            }
+            if (g_events[A.ev]->recal) {
+                gfx_text_c(240, 150 + n * 66 + 8, "RECALIBRATE: HOLD THE BOARD LEVEL", 2, C_GREY);
+            }
         }
         break;
     case SC_REPLAY:   render_replay(); break;

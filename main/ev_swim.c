@@ -596,7 +596,13 @@ static int place(void)
     return p;
 }
 
+static void recal(void)
+{
+    W.tr.center = motion_roll();
+}
+
 const event_def_t ev_swim = {
+    .recal = recal,
     .key = "swim", .rules = 2,   /* 2: pool race with a dive start, rhythm strokes, energy and turns */
     .state = &W, .state_size = sizeof(W), .replay_secs = 6.0f,
     .name = "SWIM 200 M",

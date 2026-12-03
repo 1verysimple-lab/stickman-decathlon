@@ -1468,7 +1468,15 @@ static void kayak_restore(const void *src)
     memcpy(s_ring, p + sizeof(G) + sizeof(s_part), sizeof(s_ring));
 }
 
+static void kayak_recal(void)
+{
+    read_imu(1.0f);
+    G.center = G.tilt;
+    G.pitch_center = G.pitch;
+}
+
 const event_def_t ev_kayak = {
+    .recal = kayak_recal,
     .key = "kayak", .rules = 1,
     .state_size = KAYAK_SNAP, .replay_secs = 6.0f, .snapshot = kayak_snapshot, .restore = kayak_restore,
     .name = "KAYAK 200 M",

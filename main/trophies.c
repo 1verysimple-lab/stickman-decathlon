@@ -13,16 +13,16 @@
 static const char *TAG = "trophies";
 
 const trophy_def_t g_trophies[TR_COUNT] = {
-    [TR_100M]         = {"SPEEDSTER",       "100 M UNDER 12.00 S", 0},
-    [TR_CYCLE]        = {"TRACK STAR",      "CYCLING UNDER 80 S", 0},
-    [TR_SHOT]         = {"IRON ARM",        "SHOT PUT OVER 20 M", 0},
-    [TR_DISCUS]       = {"FRISBEE PRO",     "DISCUS OVER 60 M", 0},
-    [TR_SWIM]         = {"TORPEDO",         "SWIM UNDER 50 S", 0},
+    [TR_100M]         = {"SPEEDSTER",       "100 M UNDER 11.00 S", 0},
+    [TR_CYCLE]        = {"TRACK STAR",      "CYCLING UNDER 66 S", 0},
+    [TR_SHOT]         = {"IRON ARM",        "SHOT PUT OVER 22.5 M", 0},
+    [TR_DISCUS]       = {"FRISBEE PRO",     "DISCUS OVER 68 M", 0},
+    [TR_SWIM]         = {"TORPEDO",         "SWIM UNDER 48 S", 0},
     [TR_DIVE]         = {"HIGH FLYER",      "A 25 POINT DIVE", 0},
     [TR_HAMMER]       = {"THOR",            "HAMMER OVER 50 M", 0},
     [TR_JAVELIN]      = {"SPEAR MASTER",    "JAVELIN OVER 55 M", 0},
-    [TR_ARCHERY]      = {"ROBIN HOOD",      "50 POINTS IN ARCHERY", 0},
-    [TR_KAYAK]        = {"RIVER RAPID",     "KAYAK UNDER 40 S", 0},
+    [TR_ARCHERY]      = {"ROBIN HOOD",      "56 POINTS IN ARCHERY", 0},
+    [TR_KAYAK]        = {"RIVER RAPID",     "KAYAK UNDER 36 S", 0},
     [TR_FIRST_GOLD]   = {"FIRST GOLD",      "WIN A RACE", 1},
     [TR_GHOST_BUSTER] = {"GHOST BUSTER",    "BEAT A GHOST", 1},
     [TR_NATION_BEST]  = {"NATIONAL HERO",   "BEAT YOUR NATION RECORD", 1},
